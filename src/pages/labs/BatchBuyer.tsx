@@ -2,8 +2,10 @@
 import {
     AlertTriangle,
     ArrowLeft,
+    Check,
     ExternalLink,
     Grid3x3,
+    Link2,
     List,
     Lock,
     Minus,
@@ -21,9 +23,9 @@ import {
     useRef,
     useState,
 } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import ConnectWallet from "../../components/ConnectWallet";
-import config from "../../config/tezos";
+import config, { siteUrl } from "../../config/tezos";
 import { useAddressChangeEffect, useTezos } from "../../context/TezosContext";
 import { usePageMeta } from "../../hooks/usePageMeta";
 import {
@@ -90,6 +92,30 @@ function compareTokenId(a: string, b: string): number {
 
 function shortAddr(addr: string): string {
     return `${addr.slice(0, 6)}…${addr.slice(-4)}`;
+}
+
+interface ShareUrlOpts {
+    ref?: string | null;
+    creator?: string;
+    seller?: string;
+    name?: string;
+    maxPrice?: string;
+}
+
+function buildSharePath(contract: string, opts: ShareUrlOpts = {}): string {
+    const params = new URLSearchParams();
+    const ref = opts.ref?.trim() ?? "";
+    if (ref && isValidTezosAddress(ref)) params.set("ref", ref);
+    const creator = opts.creator?.trim() ?? "";
+    if (creator && isValidTezosAddress(creator)) params.set("creator", creator);
+    const seller = opts.seller?.trim() ?? "";
+    if (seller && isValidTezosAddress(seller)) params.set("seller", seller);
+    const name = opts.name?.trim() ?? "";
+    if (name) params.set("q", name);
+    const maxPrice = opts.maxPrice?.trim() ?? "";
+    if (maxPrice && tezToMutez(maxPrice) !== null) params.set("maxPrice", maxPrice);
+    const qs = params.toString();
+    return `/labs/batch-buyer/${encodeURIComponent(contract)}${qs ? `?${qs}` : ""}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -378,6 +404,11 @@ export default function BatchBuyer() {
     const lab = getLab("batch-buyer");
     const { client, address, domain, restoring } = useTezos();
     const [searchParams] = useSearchParams();
+    const { contract: routeContract } = useParams<{ contract?: string }>();
+    const navigate = useNavigate();
+    const location = useLocation();
+    const [copiedShare, setCopiedShare] = useState(false);
+    const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
     const collectionInputId = useId();
     const refInputId = useId();
@@ -433,9 +464,13 @@ export default function BatchBuyer() {
     const dialogRef = useRef<HTMLDialogElement | null>(null);
 
     usePageMeta({
-        title: "Batch Buyer — sweep objkt collections — Labs — hack.tez",
+        title: preflight
+            ? `${preflight.name} — Batch Buyer — Labs — hack.tez`
+            : "Batch Buyer — sweep objkt collections — Labs — hack.tez",
         description: "Load any objkt collection, set quantities across tokens, and buy in one signature.",
-        path: "/labs/batch-buyer",
+        path: preflight
+            ? `/labs/batch-buyer/${encodeURIComponent(preflight.contract)}`
+            : "/labs/batch-buyer",
     });
 
     const isMainnet = config.name === "mainnet";
@@ -444,6 +479,59 @@ export default function BatchBuyer() {
     const refTrimmed = referrerInput.trim();
     const refInvalid = refTrimmed !== "" && !isValidTezosAddress(refTrimmed);
     const activeReferrer = refTrimmed !== "" && !refInvalid ? refTrimmed : null;
+
+    const shareUrl = useMemo(() => {
+        if (!preflight) return "";
+        return `${siteUrl}${buildSharePath(preflight.contract, {
+            ref: activeReferrer,
+            creator: serverCreator,
+            seller: serverSeller,
+            name: serverName,
+            maxPrice: serverMaxPrice,
+        })}`;
+    }, [preflight, activeReferrer, serverCreator, serverSeller, serverName, serverMaxPrice]);
+
+    useEffect(() => {
+        return () => {
+            if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
+        };
+    }, []);
+
+    const handleCopyShareLink = useCallback(async () => {
+        if (!shareUrl) return;
+        let ok = false;
+        try {
+            if (navigator.clipboard?.writeText) {
+                await navigator.clipboard.writeText(shareUrl);
+                ok = true;
+            }
+        } catch {
+            ok = false;
+        }
+        if (!ok) {
+            try {
+                const ta = document.createElement("textarea");
+                ta.value = shareUrl;
+                ta.setAttribute("readonly", "");
+                ta.style.position = "fixed";
+                ta.style.opacity = "0";
+                document.body.appendChild(ta);
+                ta.select();
+                ok = document.execCommand("copy");
+                document.body.removeChild(ta);
+            } catch {
+                ok = false;
+            }
+        }
+        if (ok) {
+            setCopiedShare(true);
+            setStatusMessage("Copied share link to clipboard.");
+            if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
+            copiedTimerRef.current = setTimeout(() => setCopiedShare(false), 2000);
+        } else {
+            setStatusMessage("Could not copy automatically — copy the URL from your address bar.");
+        }
+    }, [shareUrl]);
 
     // Fetch wallet XTZ balance
     const refreshBalance = useCallback(async (addr: string) => {
@@ -509,7 +597,11 @@ export default function BatchBuyer() {
     const loadFirstPage = useCallback(
         async (
             meta: CollectionPreflight,
-            opts?: { autoLoadAll?: boolean; resetFilters?: boolean },
+            opts?: {
+                autoLoadAll?: boolean;
+                resetFilters?: boolean;
+                filterOverrides?: { creator?: string; seller?: string; name?: string; maxPrice?: string };
+            },
         ) => {
             cancelInFlight();
             const controller = new AbortController();
@@ -519,6 +611,12 @@ export default function BatchBuyer() {
             setLoadError(null);
             setNeedsConfirmLoad(false);
             setStatusMessage("Loading tokens…");
+
+            const ov = opts?.filterOverrides;
+            const useCreator = ov?.creator ?? (opts?.resetFilters ? undefined : serverCreator.trim() || undefined);
+            const useSeller = ov?.seller ?? (opts?.resetFilters ? undefined : serverSeller.trim() || undefined);
+            const useName = ov?.name ?? (opts?.resetFilters ? undefined : serverName.trim() || undefined);
+            const useMaxPriceRaw = ov?.maxPrice ?? (opts?.resetFilters ? "" : serverMaxPrice.trim());
 
             try {
                 const collected: CollectionToken[] = [];
@@ -533,13 +631,10 @@ export default function BatchBuyer() {
                         limit: opts?.autoLoadAll ? DEFAULT_PAGE_SIZE : pageSize,
                         offset,
                         listedOnly: opts?.resetFilters ? true : listedOnly,
-                        creatorAddress: opts?.resetFilters ? undefined : serverCreator.trim() || undefined,
-                        sellerAddress: opts?.resetFilters ? undefined : serverSeller.trim() || undefined,
-                        nameSearch: opts?.resetFilters ? undefined : serverName.trim() || undefined,
-                        maxPriceMutez:
-                            opts?.resetFilters || !serverMaxPrice.trim()
-                                ? null
-                                : tezToMutez(serverMaxPrice.trim()),
+                        creatorAddress: useCreator,
+                        sellerAddress: useSeller,
+                        nameSearch: useName,
+                        maxPriceMutez: useMaxPriceRaw ? tezToMutez(useMaxPriceRaw) : null,
                         sort: opts?.resetFilters ? "pk-asc" : serverSort,
                         signal: controller.signal,
                     });
@@ -718,8 +813,17 @@ export default function BatchBuyer() {
         }
     }, [preflight, refreshing, cancelInFlight, tokens.length, pageSize, buildServerOpts, clampQuantitiesToTokens, address, refreshBalance]);
 
+    const lastSyncedContractRef = useRef<string | null>(null);
+
     const runPreflight = useCallback(
-        async (rawInput: string) => {
+        async (
+            rawInput: string,
+            opts?: {
+                syncUrl?: boolean;
+                refOverride?: string | null;
+                filterOverrides?: { creator?: string; seller?: string; name?: string; maxPrice?: string };
+            },
+        ) => {
             const parsed = parseCollectionInput(rawInput);
             if (!parsed) {
                 setLoadError("Paste an objkt collection URL, KT1 contract address, or collection slug.");
@@ -731,12 +835,23 @@ export default function BatchBuyer() {
             setLoadError(null);
             setStatusMessage("Checking collection size…");
 
+            const effectiveRef =
+                parsed.ref ??
+                (opts?.refOverride !== undefined ? opts.refOverride : activeReferrer);
             if (parsed.ref) {
                 setReferrerInput(parsed.ref);
             }
 
+            const hasFilterOverrides = !!(
+                opts?.filterOverrides?.creator ||
+                opts?.filterOverrides?.seller ||
+                opts?.filterOverrides?.name ||
+                opts?.filterOverrides?.maxPrice
+            );
+
             try {
                 const meta = await fetchCollectionPreflight(parsed);
+                lastSyncedContractRef.current = meta.contract;
                 setPreflight(meta);
                 setTokens([]);
                 setQuantities({});
@@ -745,10 +860,21 @@ export default function BatchBuyer() {
                 setHasMore(false);
                 hasLoadedRef.current = false;
 
+                if (opts?.syncUrl !== false) {
+                    const targetPath = buildSharePath(meta.contract, { ref: effectiveRef });
+                    if (`${location.pathname}${location.search}` !== targetPath) {
+                        navigate(targetPath, { replace: true });
+                    }
+                }
+
                 if (meta.items <= AUTO_LOAD_ITEM_LIMIT) {
                     setNeedsConfirmLoad(false);
                     setShowServerFilters(false);
-                    void loadFirstPage(meta, { autoLoadAll: true, resetFilters: true });
+                    void loadFirstPage(meta, {
+                        autoLoadAll: true,
+                        resetFilters: !hasFilterOverrides,
+                        filterOverrides: opts?.filterOverrides,
+                    });
                 } else {
                     setNeedsConfirmLoad(true);
                     setShowServerFilters(true);
@@ -764,33 +890,108 @@ export default function BatchBuyer() {
                 setPreflightLoading(false);
             }
         },
-        [cancelInFlight, loadFirstPage],
+        [cancelInFlight, loadFirstPage, activeReferrer, location.pathname, location.search, navigate],
     );
 
-    // Optional URL param auto-load (?collection=...&ref=...)
-    const autoLoadedParamRef = useRef(false);
+    // URL preload: /labs/batch-buyer/:contract or ?collection= / ?contract= / ?c=
     useEffect(() => {
-        if (!showTool || autoLoadedParamRef.current) return;
-        const col = searchParams.get("collection");
-        const ref = searchParams.get("ref");
-        if (ref && isValidTezosAddress(ref)) {
-            setReferrerInput(ref);
+        if (!showTool) return;
+        const routeTarget = (
+            routeContract ??
+            searchParams.get("collection") ??
+            searchParams.get("contract") ??
+            searchParams.get("c") ??
+            ""
+        ).trim();
+        if (!routeTarget || routeTarget === lastSyncedContractRef.current) return;
+
+        const rawRef = searchParams.get("ref")?.trim() ?? "";
+        const validRef = rawRef && isValidTezosAddress(rawRef) ? rawRef : null;
+        if (validRef) setReferrerInput(validRef);
+
+        const rawCreator = searchParams.get("creator")?.trim() ?? "";
+        const validCreator = rawCreator && isValidTezosAddress(rawCreator) ? rawCreator : undefined;
+        if (validCreator) setServerCreator(validCreator);
+
+        const rawSeller = searchParams.get("seller")?.trim() ?? "";
+        const validSeller = rawSeller && isValidTezosAddress(rawSeller) ? rawSeller : undefined;
+        if (validSeller) setServerSeller(validSeller);
+
+        const rawQ = searchParams.get("q")?.trim() ?? "";
+        if (rawQ) setServerName(rawQ);
+
+        const rawMaxPrice = searchParams.get("maxPrice")?.trim() ?? "";
+        const validMaxPrice = rawMaxPrice && tezToMutez(rawMaxPrice) !== null ? rawMaxPrice : undefined;
+        if (validMaxPrice) setServerMaxPrice(validMaxPrice);
+
+        lastSyncedContractRef.current = routeTarget;
+        setCollectionInput(routeTarget);
+        void runPreflight(routeTarget, {
+            syncUrl: false,
+            refOverride: validRef,
+            filterOverrides: {
+                creator: validCreator,
+                seller: validSeller,
+                name: rawQ || undefined,
+                maxPrice: validMaxPrice,
+            },
+        });
+    }, [showTool, routeContract, searchParams, runPreflight]);
+
+    // Keep URL bar in sync when referrer changes on an already-loaded collection
+    const prevActiveRefForUrl = useRef<string | null | undefined>(undefined);
+    useEffect(() => {
+        if (!preflight) {
+            prevActiveRefForUrl.current = undefined;
+            return;
         }
-        if (col) {
-            autoLoadedParamRef.current = true;
-            setCollectionInput(col);
-            void runPreflight(col);
+        if (prevActiveRefForUrl.current === undefined) {
+            prevActiveRefForUrl.current = activeReferrer;
+            return;
         }
-    }, [showTool, searchParams, runPreflight]);
+        if (prevActiveRefForUrl.current === activeReferrer) return;
+        prevActiveRefForUrl.current = activeReferrer;
+
+        const targetPath = buildSharePath(preflight.contract, {
+            ref: activeReferrer,
+            creator: serverCreator,
+            seller: serverSeller,
+            name: serverName,
+            maxPrice: serverMaxPrice,
+        });
+        if (`${location.pathname}${location.search}` !== targetPath) {
+            navigate(targetPath, { replace: true });
+        }
+    }, [
+        preflight,
+        activeReferrer,
+        serverCreator,
+        serverSeller,
+        serverName,
+        serverMaxPrice,
+        location.pathname,
+        location.search,
+        navigate,
+    ]);
 
     const handleLoadSubmit = (e: FormEvent) => {
         e.preventDefault();
-        void runPreflight(collectionInput);
+        void runPreflight(collectionInput, { syncUrl: true });
     };
 
     const handleServerFilterSubmit = (e: FormEvent) => {
         e.preventDefault();
         if (!preflight) return;
+        const targetPath = buildSharePath(preflight.contract, {
+            ref: activeReferrer,
+            creator: serverCreator,
+            seller: serverSeller,
+            name: serverName,
+            maxPrice: serverMaxPrice,
+        });
+        if (`${location.pathname}${location.search}` !== targetPath) {
+            navigate(targetPath, { replace: true });
+        }
         setTokens([]);
         setNextOffset(0);
         setHasMore(false);
@@ -1347,6 +1548,19 @@ export default function BatchBuyer() {
                                         borderColor: referrerTouched && refInvalid ? "var(--err)" : "var(--border-2)",
                                     }}
                                 />
+                                {address && referrerInput.trim() !== address && (
+                                    <button
+                                        type="button"
+                                        className="batch-buy-control"
+                                        onClick={() => {
+                                            setReferrerInput(address);
+                                            setReferrerTouched(false);
+                                        }}
+                                        style={ctrlBtn}
+                                    >
+                                        Use my address
+                                    </button>
+                                )}
                                 {referrerInput && (
                                     <button
                                         type="button"
@@ -1465,18 +1679,43 @@ export default function BatchBuyer() {
                                 </div>
                             </div>
 
-                            {isLargeContract && !needsConfirmLoad && (
+                            <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "0.45rem" }}>
                                 <button
                                     type="button"
                                     className="batch-buy-control"
-                                    aria-expanded={showServerFilters}
-                                    onClick={() => setShowServerFilters((v) => !v)}
-                                    style={ctrlBtn}
+                                    onClick={() => void handleCopyShareLink()}
+                                    title={shareUrl}
+                                    style={{
+                                        ...ctrlBtn,
+                                        borderColor: copiedShare ? "var(--ok)" : "var(--border-2)",
+                                        color: copiedShare ? "var(--ok)" : "var(--fg)",
+                                    }}
                                 >
-                                    <SlidersHorizontal size={12} aria-hidden="true" />
-                                    {showServerFilters ? "Hide server filters" : "Server filters"}
+                                    {copiedShare ? (
+                                        <>
+                                            <Check size={12} aria-hidden="true" />
+                                            Copied!
+                                        </>
+                                    ) : (
+                                        <>
+                                            <Link2 size={12} aria-hidden="true" />
+                                            Share link
+                                        </>
+                                    )}
                                 </button>
-                            )}
+                                {isLargeContract && !needsConfirmLoad && (
+                                    <button
+                                        type="button"
+                                        className="batch-buy-control"
+                                        aria-expanded={showServerFilters}
+                                        onClick={() => setShowServerFilters((v) => !v)}
+                                        style={ctrlBtn}
+                                    >
+                                        <SlidersHorizontal size={12} aria-hidden="true" />
+                                        {showServerFilters ? "Hide server filters" : "Server filters"}
+                                    </button>
+                                )}
+                            </div>
                         </section>
                     )}
 
