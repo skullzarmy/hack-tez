@@ -1,0 +1,144 @@
+/* Batch Buyer — native <dialog>, responsive table, and accessible focus styles */
+
+.batch-buy-control:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+}
+
+.batch-buy-dialog {
+    background: var(--bg);
+    color: var(--fg);
+    border: 1px solid var(--border-2);
+    font-family: var(--font-mono);
+    padding: 0;
+    margin: auto;
+    width: calc(100% - 2rem);
+    max-width: 680px;
+    max-height: calc(100dvh - 2rem);
+    overflow: auto;
+}
+
+.batch-buy-dialog:modal {
+    overscroll-behavior: contain;
+}
+
+.batch-buy-dialog::backdrop {
+    background: rgba(0, 0, 0, 0.65);
+    overflow: hidden;
+    overscroll-behavior: contain;
+}
+
+.batch-buy-dialog-inner {
+    padding: 1.25rem;
+}
+
+/* Responsive token table */
+.batch-buy-table-wrap {
+    overflow: auto;
+    max-inline-size: 100%;
+    max-block-size: min(65dvh, 720px);
+    container-type: inline-size;
+    border: 1px solid var(--border);
+    background: var(--bg-card);
+    margin-top: 0.75rem;
+}
+
+.batch-buy-table {
+    width: 100%;
+    border-collapse: separate;
+    border-spacing: 0;
+    font-family: var(--font-mono);
+    font-size: 0.75rem;
+}
+
+.batch-buy-table thead {
+    position: sticky;
+    inset-block-start: 0;
+    z-index: 2;
+    background: var(--bg);
+}
+
+.batch-buy-table th,
+.batch-buy-table td {
+    padding: 0.55rem 0.65rem;
+    border-bottom: 1px solid var(--border);
+    text-align: left;
+    vertical-align: middle;
+}
+
+.batch-buy-table thead th {
+    color: var(--fg-muted);
+    font-size: 0.65rem;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.batch-buy-table tbody tr:last-child th,
+.batch-buy-table tbody tr:last-child td {
+    border-bottom: none;
+}
+
+.batch-buy-table tbody tr.is-excluded {
+    opacity: 0.45;
+}
+
+.batch-buy-table tbody tr.is-selected {
+    background: var(--ok-bg);
+}
+
+.batch-buy-table tbody th {
+    position: sticky;
+    inset-inline-start: 0;
+    z-index: 1;
+    background: var(--bg);
+    font-weight: 500;
+    min-width: 180px;
+}
+
+.batch-buy-table tbody tr.is-selected th {
+    background: var(--bg-2);
+}
+
+@container (width < 640px) {
+    .batch-buy-table,
+    .batch-buy-table thead,
+    .batch-buy-table tbody,
+    .batch-buy-table tr,
+    .batch-buy-table th,
+    .batch-buy-table td {
+        display: block;
+    }
+
+    .batch-buy-table thead {
+        display: none;
+    }
+
+    .batch-buy-table tbody tr {
+        border: 1px solid var(--border);
+        margin: 0.6rem;
+        background: var(--bg-2);
+    }
+
+    .batch-buy-table tbody th {
+        position: static;
+        min-width: 0;
+        border-bottom: 1px solid var(--border);
+    }
+
+    .batch-buy-table tbody td {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.75rem;
+    }
+
+    .batch-buy-table tbody td[data-label]::before {
+        content: attr(data-label);
+        color: var(--fg-muted);
+        font-size: 0.65rem;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+    }
+}

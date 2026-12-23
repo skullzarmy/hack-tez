@@ -10,6 +10,7 @@ import {
     Milk,
     Palette,
     ScanEye,
+    ShoppingCart,
     Skull,
     Tags,
     type LucideIcon,
@@ -29,6 +30,7 @@ const LAB_ICONS: Record<string, LucideIcon> = {
     milk: Milk,
     palette: Palette,
     "scan-eye": ScanEye,
+    "shopping-cart": ShoppingCart,
     skull: Skull,
     tags: Tags,
 };
