@@ -432,6 +432,7 @@ export function AppShell() {
                     <Route path="/labs/gaspedal" element={<Suspense fallback={null}><Gaspedal /></Suspense>} />
                     <Route path="/labs/bulk-relist" element={<Suspense fallback={null}><BulkRelist /></Suspense>} />
                     <Route path="/labs/batch-buyer" element={<Suspense fallback={null}><BatchBuyer /></Suspense>} />
+                    <Route path="/labs/batch-buyer/:contract" element={<Suspense fallback={null}><BatchBuyer /></Suspense>} />
                     <Route path="/labs/art4lifetez" element={<Suspense fallback={null}><Art4LifeTez /></Suspense>} />
                     <Route path="/labs/fa2-deployer" element={<Suspense fallback={null}><Fa2Deployer /></Suspense>} />
                     <Route path="/labs/ico-commitments" element={<Suspense fallback={null}><IcoCommitments /></Suspense>} />
