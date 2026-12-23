@@ -44,6 +44,7 @@ const MatterReaper = lazy(() => import("./pages/labs/MatterReaper"));
 const XRay = lazy(() => import("./pages/labs/XRay"));
 const Gaspedal = lazy(() => import("./pages/labs/Gaspedal"));
 const BulkRelist = lazy(() => import("./pages/labs/BulkRelist"));
+const BatchBuyer = lazy(() => import("./pages/labs/BatchBuyer"));
 const Art4LifeTez = lazy(() => import("./pages/labs/Art4LifeTez"));
 const Fa2Deployer = lazy(() => import("./pages/labs/Fa2Deployer"));
 const IcoCommitments = lazy(() => import("./pages/labs/IcoCommitments"));
@@ -430,6 +431,7 @@ export function AppShell() {
                     <Route path="/labs/x-ray" element={<Suspense fallback={null}><XRay /></Suspense>} />
                     <Route path="/labs/gaspedal" element={<Suspense fallback={null}><Gaspedal /></Suspense>} />
                     <Route path="/labs/bulk-relist" element={<Suspense fallback={null}><BulkRelist /></Suspense>} />
+                    <Route path="/labs/batch-buyer" element={<Suspense fallback={null}><BatchBuyer /></Suspense>} />
                     <Route path="/labs/art4lifetez" element={<Suspense fallback={null}><Art4LifeTez /></Suspense>} />
                     <Route path="/labs/fa2-deployer" element={<Suspense fallback={null}><Fa2Deployer /></Suspense>} />
                     <Route path="/labs/ico-commitments" element={<Suspense fallback={null}><IcoCommitments /></Suspense>} />
