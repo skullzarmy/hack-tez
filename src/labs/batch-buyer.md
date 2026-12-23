@@ -1,7 +1,7 @@
 ---
 title: Batch Buyer
 slug: batch-buyer
-status: alpha
+status: beta
 version: 0.1
 kind: tool
 icon: shopping-cart

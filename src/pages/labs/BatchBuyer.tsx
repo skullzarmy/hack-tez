@@ -128,7 +128,7 @@ const labelStyle: CSSProperties = {
     letterSpacing: "0.06em",
 };
 
-function StatusBadge({ status = "alpha" }: { status?: string }) {
+function StatusBadge({ status = "beta" }: { status?: string }) {
     const isOk = status === "stable" || status === "production";
     const color = isOk ? "var(--ok)" : status === "beta" ? "var(--info)" : "var(--warn)";
     const bg = isOk ? "var(--ok-bg)" : status === "beta" ? "var(--info-bg)" : "var(--warn-bg)";
@@ -1248,7 +1248,7 @@ export default function BatchBuyer() {
                         >
                             {lab?.title ?? "Batch Buyer"}
                         </h1>
-                        <StatusBadge status={lab?.status ?? "alpha"} />
+                        <StatusBadge status={lab?.status ?? "beta"} />
                         <span style={{ fontFamily: "var(--font-mono)", fontSize: "0.75rem", color: "var(--fg-muted)" }}>
                             v{lab?.version ?? "0.1"}
                         </span>
