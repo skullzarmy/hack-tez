@@ -74,5 +74,9 @@
         "typescript": "~5.9.3",
         "util": "^0.12.5",
         "vite": "^8.0.3"
+    },
+    "overrides": {
+        "es-toolkit": "^1.53.1",
+        "postcss-selector-parser": "^6.1.6"
     }
 }
