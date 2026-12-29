@@ -31,9 +31,7 @@ import { useDomainCount } from "../hooks/useDomainCount";
 import DomainTile from "./DomainTile";
 import type { SubdomainRecord } from "../lib/domains";
 import type { ActivityEvent } from "../hooks/useRecentActivity";
-import PushSubscribeButton from "./PushSubscribeButton";
 import ProfileHint from "./onboarding/ProfileHint";
-import PushHint from "./onboarding/PushHint";
 
 // ── Small sub-components ─────────────────────────────────────────────
 
@@ -225,8 +223,6 @@ export default function HomeDashboard({ subdomains, loading, refresh }: HomeDash
                         // YOUR DOMAIN{topLevel.length !== 1 ? "S" : ""}
                     </h2>
                     <div className="dashboard-actions">
-                        <PushSubscribeButton />
-                        {onboardingStep === "push" && <PushHint />}
                         <button
                             onClick={() => void handleRefresh()}
                             className="btn btn-ghost btn-sm dashboard-refresh"

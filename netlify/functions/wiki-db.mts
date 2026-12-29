@@ -3,20 +3,9 @@ import { buildSecretMap, verifyJwt as verifyJwtCore } from "../../auth/index.js"
 
 const DATABASE_URL = process.env.DATABASE_URL ?? "";
 const JWT_SECRET = process.env.CHAT_JWT_SECRET ?? "";
-const JWT_KID = process.env.CHAT_JWT_KID ?? "v1";
+export const JWT_KID = process.env.CHAT_JWT_KID ?? "v1";
 const JWT_SECRET_PREV = process.env.CHAT_JWT_SECRET_PREV;
 const JWT_KID_PREV = process.env.CHAT_JWT_KID_PREV;
-
-/**
- * Worker URL for revocation checks. We call /auth/check-session on every
- * verifyJwt to honor logouts; results are cached in-process for 60s.
- *
- * If HACKCHAT_INTERNAL_URL or INTERNAL_SECRET is unset, we skip revocation
- * checks (signature + expiry only). This keeps local dev and unit tests
- * functional without the worker — but PRODUCTION MUST SET BOTH.
- */
-const HACKCHAT_INTERNAL_URL = process.env.HACKCHAT_INTERNAL_URL ?? process.env.VITE_HACKCHAT_URL ?? "";
-const INTERNAL_SECRET = process.env.INTERNAL_SECRET ?? "";
 
 export const sql = neon(DATABASE_URL);
 
@@ -27,41 +16,73 @@ export interface JwtPayload {
   activeDomain: string | null;
 }
 
-const SECRETS = buildSecretMap({
+export const SECRETS = buildSecretMap({
   currentKid: JWT_KID,
   currentSecret: JWT_SECRET,
   previousKid: JWT_KID_PREV,
   previousSecret: JWT_SECRET_PREV,
 });
 
+export function hasJwtSecret(): boolean {
+  return Boolean(JWT_SECRET);
+}
+
 const REVOCATION_CACHE = new Map<string, { revoked: boolean; expiresAt: number }>();
 const REVOCATION_TTL_MS = 60_000;
 
-/** Check session revocation by calling the worker. Cached 60s per Netlify isolate. */
-async function checkRevoked(sid: string): Promise<boolean> {
-  if (!HACKCHAT_INTERNAL_URL || !INTERNAL_SECRET) return false;
+let authSessionsTablePromise: Promise<void> | null = null;
+
+/** Ensure the auth_sessions table and indexes exist (runs once per isolate). */
+export function ensureAuthSessionsTable(): Promise<void> {
+  if (!authSessionsTablePromise) {
+    authSessionsTablePromise = (async () => {
+      await sql`
+        CREATE TABLE IF NOT EXISTS auth_sessions (
+          sid           TEXT PRIMARY KEY,
+          address       TEXT NOT NULL,
+          v             INTEGER NOT NULL,
+          kid           TEXT NOT NULL,
+          created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          last_seen_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          exp_at        TIMESTAMPTZ NOT NULL,
+          ip            TEXT,
+          user_agent    TEXT,
+          revoked_at    TIMESTAMPTZ,
+          revoked_by    TEXT,
+          revoke_reason TEXT
+        )
+      `;
+      await sql`CREATE INDEX IF NOT EXISTS auth_sessions_address_idx ON auth_sessions (address)`;
+      await sql`CREATE INDEX IF NOT EXISTS auth_sessions_exp_idx ON auth_sessions (exp_at)`;
+      await sql`CREATE INDEX IF NOT EXISTS auth_sessions_active_idx ON auth_sessions (address) WHERE revoked_at IS NULL`;
+    })().catch((err) => {
+      authSessionsTablePromise = null;
+      throw err;
+    });
+  }
+  return authSessionsTablePromise;
+}
+
+export function markSessionRevoked(sid: string): void {
+  REVOCATION_CACHE.set(sid, { revoked: true, expiresAt: Date.now() + REVOCATION_TTL_MS });
+}
+
+/** Check session revocation directly against Neon Postgres. Cached 60s per isolate. */
+export async function isSessionRevoked(sid: string): Promise<boolean> {
   const now = Date.now();
   const cached = REVOCATION_CACHE.get(sid);
   if (cached && cached.expiresAt > now) return cached.revoked;
   try {
-    const url = `${HACKCHAT_INTERNAL_URL.replace(/\/$/, "")}/auth/check-session?sid=${encodeURIComponent(sid)}`;
-    const res = await fetch(url, {
-      headers: { "X-Internal-Secret": INTERNAL_SECRET },
-      // 2s timeout via AbortSignal — don't hang the wiki request on a slow worker.
-      signal: AbortSignal.timeout(2000),
-    });
-    if (!res.ok) {
-      // Don't fail closed on 5xx — that would brick the wiki if the worker is down.
-      // Auth is still HMAC-verified; at worst we let a logged-out token through
-      // until it expires (max 2h with new TTL).
-      return false;
-    }
-    const data = (await res.json()) as { revoked?: boolean };
-    const revoked = data.revoked === true;
+    await ensureAuthSessionsTable();
+    const rows = (await sql`SELECT revoked_at FROM auth_sessions WHERE sid = ${sid} LIMIT 1`) as Array<{
+      revoked_at: string | Date | null;
+    }>;
+    const row = rows[0];
+    const revoked = !row || row.revoked_at !== null;
     REVOCATION_CACHE.set(sid, { revoked, expiresAt: now + REVOCATION_TTL_MS });
     return revoked;
   } catch {
-    return false;
+    return true;
   }
 }
 
@@ -70,7 +91,7 @@ export async function verifyJwt(req: Request): Promise<JwtPayload | null> {
   if (!auth?.startsWith("Bearer ")) return null;
   const result = await verifyJwtCore(auth.slice(7), {
     secrets: SECRETS,
-    checkRevoked,
+    checkRevoked: isSessionRevoked,
   });
   if (!result.ok) return null;
   const claims = result.claims;

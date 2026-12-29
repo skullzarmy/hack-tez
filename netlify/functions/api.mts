@@ -2903,13 +2903,20 @@ export default async function handler(
 	req: Request,
 	ctx: Context,
 ): Promise<Response> {
-	if (req.method === "OPTIONS") {
-		return new Response(null, { status: 204, headers: CORS_HEADERS });
-	}
-
 	const route = ctx.params?.route ?? "";
 	const segments = route.split("/").filter(Boolean);
 	const [resource, param] = segments;
+
+	// Delegate ALL /api/v1/auth* requests (including OPTIONS preflight) to auth.mts
+	// so CORS headers include Authorization and X-Active-Domain.
+	if (resource === "auth") {
+		const auth = await import("./auth.mts");
+		return auth.default(req, ctx);
+	}
+
+	if (req.method === "OPTIONS") {
+		return new Response(null, { status: 204, headers: CORS_HEADERS });
+	}
 
 	// Keep pin uploads addressable at /api/v1/pin even when this catch-all route matches first.
 	if (req.method === "POST" && resource === "pin") {

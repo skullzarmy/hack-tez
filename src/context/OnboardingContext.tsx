@@ -9,10 +9,6 @@ import {
 } from "react";
 import { useTezos } from "./TezosContext";
 import { useSubdomains } from "../hooks/useSubdomains";
-import {
-    isPushSubscribed,
-    getPushPermissionState,
-} from "../lib/pushSubscription";
 import type { HackProfile } from "../types/profile";
 
 // ── Types ────────────────────────────────────────────────────────────
@@ -21,8 +17,6 @@ export type OnboardingStep =
     | "connect"
     | "claim"
     | "profile"
-    | "push"
-    | "chat"
     | "complete"
     | "loading";
 
@@ -31,8 +25,6 @@ export const STEP_NUMBER: Record<string, number> = {
     connect: 1,
     claim: 2,
     profile: 3,
-    push: 4,
-    chat: 5,
 };
 
 interface OnboardingState {
@@ -86,8 +78,6 @@ function deriveStep(
     subdomainsLoaded: boolean,
     subdomains: Array<{ profile: HackProfile }>,
     primary: { profile: HackProfile } | null,
-    pushSubscribed: boolean,
-    pushSupported: boolean,
     dismissed: Set<string>,
 ): OnboardingStep {
     // Guard: don't show anything until data is ready
@@ -104,15 +94,8 @@ function deriveStep(
 
     // Prompt against the domain they actually use, not an arbitrary one.
     if (!hasProfileData((primary ?? subdomains[0]).profile)) {
-        return dismissed.has("profile") ? "push" : "profile";
+        return dismissed.has("profile") ? "complete" : "profile";
     }
-
-    // Push: skip entirely when unsupported, never dismissible
-    if (pushSupported && !pushSubscribed) {
-        return "push";
-    }
-
-    // hackchat is retired — skip the chat step entirely.
 
     return "complete";
 }
@@ -120,8 +103,6 @@ function deriveStep(
 // ── Context ──────────────────────────────────────────────────────────
 
 const OnboardingContext = createContext<OnboardingState | null>(null);
-
-const PUSH_POLL_MS = 10_000;
 
 export function OnboardingProvider({ children }: { children: ReactNode }) {
     const { address } = useTezos();
@@ -140,25 +121,7 @@ export function OnboardingProvider({ children }: { children: ReactNode }) {
     const [dismissed, setDismissed] = useState<Set<string>>(() => loadDismissed(address));
     useEffect(() => { setDismissed(loadDismissed(address)); }, [address]);
 
-    // Push subscription state (polled)
-    const [pushSubscribed, setPushSubscribed] = useState(false);
-    const [pushSupported, setPushSupported] = useState(() =>
-        isBrowser ? getPushPermissionState() !== "unsupported" : false,
-    );
-
-    useEffect(() => {
-        if (!isBrowser) return;
-        setPushSupported(getPushPermissionState() !== "unsupported");
-        let cancelled = false;
-        const check = () => {
-            isPushSubscribed().then((v) => { if (!cancelled) setPushSubscribed(v); });
-        };
-        check();
-        const id = setInterval(check, PUSH_POLL_MS);
-        return () => { cancelled = true; clearInterval(id); };
-    }, []);
-
-    const step = deriveStep(address, subdomainsLoaded, subdomains, primary, pushSubscribed, pushSupported, dismissed);
+    const step = deriveStep(address, subdomainsLoaded, subdomains, primary, dismissed);
     const ready = step !== "loading";
 
     const dismiss = useCallback((s: OnboardingStep) => {

@@ -16,7 +16,6 @@ import {
     StateAnimatedIcon,
     useAnimatedIconTrigger,
 } from "./components/icons/animated";
-import ChatHint from "./components/onboarding/ChatHint";
 import ConnectHint from "./components/onboarding/ConnectHint";
 import { ConsoleProvider } from "./context/ConsoleContext";
 import { OnboardingProvider } from "./context/OnboardingContext";
@@ -446,7 +445,6 @@ export function AppShell() {
             <ActivityLayer />
             <Footer compact={isChat || isWiki} />
             <ConnectHint />
-            <ChatHint />
             <DevConsole />
         </div>
     );
