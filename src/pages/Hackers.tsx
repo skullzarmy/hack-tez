@@ -6,6 +6,7 @@ import { useHackerProfiles } from "../hooks/useHackerProfiles";
 import type { HackerEntry } from "../hooks/useHackerProfiles";
 import type { BuilderStatus } from "../types/profile";
 import { Hackatar } from "../components/Hackatar";
+import { BadgePillRow } from "../components/badges/BadgePillRow";
 import { Globe, ArrowLeft, ArrowRight } from "lucide-react";
 import { SiGithub, SiX, SiBluesky } from "@icons-pack/react-simple-icons";
 import { TezCityIcon } from "../components/icons/TezCityIcon";
@@ -169,14 +170,16 @@ function LinkIcon({ href, label, children }: { href: string; label: string; chil
 function HackerCard({
     hacker,
     onSkillClick,
+    onBadgeClick,
 }: {
     hacker: HackerEntry;
     onSkillClick: (skill: string) => void;
+    onBadgeClick: (slug: string) => void;
 }) {
-    const { label, name, owner, ownerShort, profile } = hacker;
+    const { label, name, owner, ownerShort, profile, badges } = hacker;
     const [cardHover, setCardHover] = useState(false);
     const websiteHref = safeHref(profile.website);
-    const hasProfile = !!(profile.bio || profile.status || profile.skills?.length || profile.github || profile.twitter || profile.website);
+    const hasProfile = !!(profile.bio || profile.status || profile.skills?.length || profile.github || profile.twitter || profile.website || badges.length > 0);
 
     const bio = profile.bio
         ? profile.bio.length > 80
@@ -250,6 +253,11 @@ function HackerCard({
                     )}
                 </div>
             </div>
+
+            {/* Badges (primary domain only) */}
+            {badges.length > 0 && (
+                <BadgePillRow badges={badges} onBadgeClick={onBadgeClick} maxVisible={2} />
+            )}
 
             {/* Status + project count */}
             {(profile.status || projectCount > 0) && (
@@ -462,6 +470,11 @@ function FilterBar({
     onStatusToggle,
     activeSkill,
     onSkillClear,
+    hasAnyBadges,
+    badgesOnly,
+    onBadgesOnlyToggle,
+    activeBadge,
+    onBadgeClear,
 }: {
     query: string;
     onQueryChange: (q: string) => void;
@@ -469,6 +482,11 @@ function FilterBar({
     onStatusToggle: (s: BuilderStatus | null) => void;
     activeSkill: string | null;
     onSkillClear: () => void;
+    hasAnyBadges: boolean;
+    badgesOnly: boolean;
+    onBadgesOnlyToggle: () => void;
+    activeBadge: string | null;
+    onBadgeClear: () => void;
 }) {
     return (
         <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem", marginBottom: "1.5rem" }}>
@@ -554,6 +572,48 @@ function FilterBar({
                         skill: {activeSkill} ✕
                     </button>
                 )}
+
+                {/* Badges filter */}
+                {(hasAnyBadges || badgesOnly) && (
+                    <button
+                        type="button"
+                        onClick={onBadgesOnlyToggle}
+                        style={{
+                            fontFamily: "var(--font)",
+                            fontSize: "0.6rem",
+                            letterSpacing: "0.06em",
+                            padding: "0.3rem 0.6rem",
+                            minHeight: "1.5rem",
+                            color: badgesOnly ? "var(--accent)" : "var(--fg-3)",
+                            background: badgesOnly ? "var(--accent-bg)" : "transparent",
+                            border: `1px solid ${badgesOnly ? "var(--accent)" : "var(--border)"}`,
+                            cursor: "pointer",
+                            whiteSpace: "nowrap",
+                        }}
+                    >
+                        badges
+                    </button>
+                )}
+
+                {activeBadge && (
+                    <button
+                        type="button"
+                        onClick={onBadgeClear}
+                        style={{
+                            fontFamily: "var(--font)",
+                            fontSize: "0.6rem",
+                            letterSpacing: "0.04em",
+                            padding: "0.15em 0.5em",
+                            color: "var(--accent)",
+                            background: "var(--accent-bg)",
+                            border: "1px solid var(--accent)",
+                            cursor: "pointer",
+                            whiteSpace: "nowrap",
+                        }}
+                    >
+                        badge: {activeBadge} ✕
+                    </button>
+                )}
             </div>
         </div>
     );
@@ -589,6 +649,8 @@ export default function Hackers() {
     const query = searchParams.get("q") ?? "";
     const activeStatus = (searchParams.get("status") as BuilderStatus | null) ?? null;
     const activeSkill = searchParams.get("skill") ?? null;
+    const badgesOnly = searchParams.get("badges") === "1";
+    const activeBadge = searchParams.get("badge") ?? null;
     const view: ViewMode = searchParams.get("view") === "gallery" ? "gallery" : "cards";
     const pageParam = parseInt(searchParams.get("page") ?? "1", 10);
     const page = Number.isFinite(pageParam) && pageParam > 0 ? pageParam : 1;
@@ -609,19 +671,37 @@ export default function Hackers() {
         [setSearchParams],
     );
 
+    const hasAnyBadges = useMemo(
+        () => hackers.some((h) => h.badges.length > 0),
+        [hackers],
+    );
+
     const filtered = useMemo(() => {
         const q = query.toLowerCase();
         return hackers.filter((h) => {
-            if (q && !h.name.toLowerCase().includes(q) && !(h.profile.bio?.toLowerCase().includes(q))) {
-                return false;
+            if (q) {
+                const badgeMatch = h.badges.some((b) =>
+                    [b.name, b.shortName, b.eventName, b.note].some((v) =>
+                        v?.toLowerCase().includes(q),
+                    ),
+                );
+                if (
+                    !h.name.toLowerCase().includes(q) &&
+                    !(h.profile.bio?.toLowerCase().includes(q)) &&
+                    !badgeMatch
+                ) {
+                    return false;
+                }
             }
             if (activeStatus && h.profile.status !== activeStatus) return false;
             if (activeSkill && !(h.profile.skills?.some((s) => s.toLowerCase() === activeSkill.toLowerCase()))) {
                 return false;
             }
+            if (badgesOnly && h.badges.length === 0) return false;
+            if (activeBadge && !h.badges.some((b) => b.badgeSlug === activeBadge)) return false;
             return true;
         });
-    }, [hackers, query, activeStatus, activeSkill]);
+    }, [hackers, query, activeStatus, activeSkill, badgesOnly, activeBadge]);
 
     const pageSize = view === "gallery" ? GALLERY_PAGE_SIZE : PAGE_SIZE;
     const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
@@ -631,6 +711,11 @@ export default function Hackers() {
 
     const handleSkillClick = useCallback(
         (skill: string) => updateParam("skill", skill),
+        [updateParam],
+    );
+
+    const handleBadgeClick = useCallback(
+        (slug: string) => updateParam("badge", slug),
         [updateParam],
     );
 
@@ -786,10 +871,15 @@ export default function Hackers() {
                         onStatusToggle={(s) => updateParam("status", s)}
                         activeSkill={activeSkill}
                         onSkillClear={() => updateParam("skill", null)}
+                        hasAnyBadges={hasAnyBadges}
+                        badgesOnly={badgesOnly}
+                        onBadgesOnlyToggle={() => updateParam("badges", badgesOnly ? null : "1")}
+                        activeBadge={activeBadge}
+                        onBadgeClear={() => updateParam("badge", null)}
                     />
 
                     {/* Results count when filtered */}
-                    {(query || activeStatus || activeSkill) && (
+                    {(query || activeStatus || activeSkill || badgesOnly || activeBadge) && (
                         <p
                             style={{
                                 fontFamily: "var(--font)",
@@ -826,6 +916,7 @@ export default function Hackers() {
                                     <HackerCard
                                         hacker={h}
                                         onSkillClick={handleSkillClick}
+                                        onBadgeClick={handleBadgeClick}
                                     />
                                 </div>
                             ))}

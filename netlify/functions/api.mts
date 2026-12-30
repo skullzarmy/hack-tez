@@ -35,6 +35,16 @@ import {
 	projectSlug,
 	resolvePrimary,
 } from "../../src/types/profile.ts";
+import {
+	formatBadgeChipLabel,
+	getBadgeEmblemInnerSvg,
+	type BadgeAward,
+	type ShareBadgeItem,
+} from "../../src/types/badges.ts";
+import {
+	getBadgesForWallet,
+	getBadgesForWalletsBulk,
+} from "./badges-db.mts";
 import type { TipCountersWithProjects } from "./tipCounters.ts";
 import {
 	readTipCounters,
@@ -286,12 +296,17 @@ function buildProfileShareSvgWithPaths(
 ): string {
 	const palette = PROFILE_SHARE_PRESETS[options.preset];
 	const isWide = options.width > options.height;
+	const hasBadges = Boolean(options.badges && options.badges.length > 0);
 	const titleLines = wrapSvgText(
 		options.title,
 		isWide ? 22 : 20,
 		isWide ? 2 : 3,
 	);
-	const subtitleLines = wrapSvgText(options.subtitle, isWide ? 44 : 30, 3);
+	const subtitleLines = wrapSvgText(
+		options.subtitle,
+		isWide ? 44 : 30,
+		hasBadges ? (isWide ? 2 : 2) : 3,
+	);
 	const accentTwo =
 		options.preset === "scanline-glitch" ? "#59f4ff" : palette.accent;
 	const status = options.statusLabel
@@ -302,8 +317,10 @@ function buildProfileShareSvgWithPaths(
 	const frameY = 56;
 	const frameWidth = options.width - frameX * 2;
 	const frameHeight = options.height - frameY * 2;
-	const titleY = statusLine ? 246 : 212;
-	const subtitleY = titleY + (isWide ? 184 : 238);
+	const titleY = hasBadges && isWide ? (statusLine ? 226 : 196) : statusLine ? 246 : 212;
+	const titleLineStep = hasBadges && isWide ? 78 : 86;
+	const subtitleY =
+		titleY + (hasBadges && isWide ? (titleLines.length > 1 ? 124 : 62) : isWide ? 184 : 238);
 	const ctaY = options.height - 118;
 	const fullNameY = options.height - 78;
 
@@ -339,8 +356,8 @@ function buildProfileShareSvgWithPaths(
 			textToPath({
 				text: line,
 				x: 110,
-				y: titleY + index * 86,
-				fontSize: 72,
+				y: titleY + index * titleLineStep,
+				fontSize: hasBadges && isWide ? 66 : 72,
 				fill: palette.text,
 				fontWeight: 700,
 				letterSpacing: -1.9,
@@ -363,6 +380,60 @@ function buildProfileShareSvgWithPaths(
 			}),
 		)
 		.join("\n    ");
+
+	// Optional badge strip above the CTA divider (primary domain only)
+	const badgeStripSvg = (() => {
+		const list = options.badges ?? [];
+		if (list.length === 0) return "";
+		const rowY = ctaY - 70;
+		const pillH = 36;
+		const maxRight = options.width - 110;
+		let curX = 110;
+		const parts: string[] = [];
+		const visible = list.slice(0, 3);
+		let shown = 0;
+		for (const b of visible) {
+			const labelText = formatBadgeChipLabel(b).toUpperCase();
+			const pillColor =
+				options.preset === "mono-poster" ? palette.accent : b.accentColor;
+			const pillW = Math.round(38 + labelText.length * 9.5 + 16);
+			if (curX + pillW > maxRight - 64 && shown > 0) break;
+			parts.push(
+				`<rect x="${curX}" y="${rowY}" width="${pillW}" height="${pillH}" rx="4" fill="${pillColor}" fill-opacity="0.12" stroke="${pillColor}" stroke-width="1.5"/>`,
+				`<g transform="translate(${curX + 10}, ${rowY + 8}) scale(0.83)">${getBadgeEmblemInnerSvg(b.icon, pillColor)}</g>`,
+				textToPath({
+					text: labelText,
+					x: curX + 36,
+					y: rowY + 23,
+					fontSize: 14,
+					fill: options.preset === "mono-poster" ? palette.text : pillColor,
+					fontWeight: 700,
+					letterSpacing: 0.6,
+					textAnchor: "start",
+				}),
+			);
+			curX += pillW + 10;
+			shown += 1;
+		}
+		const remaining = list.length - shown;
+		if (remaining > 0 && curX + 54 <= maxRight) {
+			const moreLabel = `+${remaining}`;
+			const moreW = Math.round(moreLabel.length * 10 + 24);
+			parts.push(
+				`<rect x="${curX}" y="${rowY}" width="${moreW}" height="${pillH}" rx="4" fill="${palette.muted}" fill-opacity="0.12" stroke="${palette.muted}" stroke-opacity="0.5" stroke-width="1.5"/>`,
+				textToPath({
+					text: moreLabel,
+					x: curX + moreW / 2,
+					y: rowY + 23,
+					fontSize: 14,
+					fill: palette.muted,
+					fontWeight: 700,
+					textAnchor: "middle",
+				}),
+			);
+		}
+		return parts.join("\n  ");
+	})();
 
 	const ctaPath = textToPath({
 		text: options.cta,
@@ -437,6 +508,7 @@ function buildProfileShareSvgWithPaths(
   ${statusPath}
   ${titlePaths}
   ${subtitlePaths}
+  ${badgeStripSvg}
   <path d="M110 ${ctaY - 22}H${options.width - 110}" stroke="${palette.muted}" stroke-opacity="0.24" stroke-width="2"/>
   ${ctaPath}
   ${fullNamePath}
@@ -1075,7 +1147,8 @@ async function handleDomains(
 	// Redis SWR cache — only for the default full-list request
 	// ---------------------------------------------------------------------------
 	const redis = getRedis();
-	const cacheKey = `hackers:v1:${net.name}:${limit}`;
+	const cacheKey = `hackers:v2:${net.name}:${limit}`;
+	const siteOrigin = url.origin;
 
 	if (redis) {
 		try {
@@ -1105,7 +1178,7 @@ async function handleDomains(
 					},
 				});
 				// Fire-and-forget: rebuild and update cache
-				buildDomainsAndCache(parent, limit, net, redis, cacheKey).catch(
+				buildDomainsAndCache(parent, limit, net, siteOrigin, redis, cacheKey).catch(
 					() => {},
 				);
 				return staleResponse;
@@ -1116,7 +1189,7 @@ async function handleDomains(
 	}
 
 	// Cache miss or Redis unavailable — build from upstream
-	const responseBody = await buildDomainsResponse(parent, limit, net);
+	const responseBody = await buildDomainsResponse(parent, limit, net, siteOrigin);
 
 	// Write to Redis (fire-and-forget)
 	if (redis) {
@@ -1138,6 +1211,7 @@ async function buildDomainsResponse(
 	parent: string,
 	limit: number,
 	net: ReturnType<typeof getNetwork>,
+	siteOrigin: string,
 ): Promise<{ data: unknown[]; count: number; limit: number; network: string }> {
 	const [items, regHashes] = await Promise.all([
 		fetchTedDomains(parent, limit, net),
@@ -1163,10 +1237,23 @@ async function buildDomainsResponse(
 
 	// `primary` is owner-scoped, so it needs the whole page grouped by owner.
 	const primaries = primaryByOwner(rows);
-	const domains = rows.map((d) => ({
-		...d,
-		primary: primaries.get(d.owner) === d.name,
-	}));
+	let badgesByWallet = new Map<string, BadgeAward[]>();
+	try {
+		badgesByWallet = await getBadgesForWalletsBulk(
+			rows.map((r) => r.owner),
+			siteOrigin,
+		);
+	} catch {
+		// Badges degrade to [] rather than failing the domains endpoint.
+	}
+	const domains = rows.map((d) => {
+		const isPrimary = primaries.get(d.owner) === d.name;
+		return {
+			...d,
+			primary: isPrimary,
+			badges: isPrimary ? (badgesByWallet.get(d.owner) ?? []) : [],
+		};
+	});
 
 	return {
 		data: domains,
@@ -1181,10 +1268,11 @@ async function buildDomainsAndCache(
 	parent: string,
 	limit: number,
 	net: ReturnType<typeof getNetwork>,
+	siteOrigin: string,
 	redis: Redis,
 	cacheKey: string,
 ): Promise<void> {
-	const responseBody = await buildDomainsResponse(parent, limit, net);
+	const responseBody = await buildDomainsResponse(parent, limit, net, siteOrigin);
 	const entry: RedisCacheEntry = {
 		json: JSON.stringify(responseBody),
 		builtAt: Date.now(),
@@ -1297,6 +1385,8 @@ interface ApiMember {
 	counts: { projects: number; skills: number };
 	/** True when this is its owner's designated primary domain. */
 	primary: boolean;
+	/** Admin-assigned badges (populated on the wallet's primary domain only). */
+	badges: BadgeAward[];
 	/** The person this membership belongs to. */
 	hacker: HackerBlock;
 	tipCounters?: TipCountersWithProjects | null;
@@ -1436,8 +1526,27 @@ function shapeMember(
 			skills: member.profile.skills?.length ?? 0,
 		},
 		primary: hacker.primary === member.name,
+		badges: [],
 		hacker,
 	};
+}
+
+/** Attach primary-domain-only badges to shaped ApiMember rows in one bulk query. */
+async function attachBadgesToMembers(
+	shaped: ApiMember[],
+	siteOrigin: string,
+): Promise<void> {
+	const primaryOwners = shaped.filter((m) => m.primary).map((m) => m.owner);
+	if (primaryOwners.length === 0) return;
+	let byWallet = new Map<string, BadgeAward[]>();
+	try {
+		byWallet = await getBadgesForWalletsBulk(primaryOwners, siteOrigin);
+	} catch {
+		return;
+	}
+	for (const m of shaped) {
+		m.badges = m.primary ? (byWallet.get(m.owner) ?? []) : [];
+	}
 }
 
 /** Build the owner-level block for one member out of the whole snapshot. */
@@ -1635,6 +1744,7 @@ async function handleMembers(
 			net,
 		);
 	}
+	await attachBadgesToMembers(shaped, siteUrl);
 
 	return json(
 		{
@@ -1769,6 +1879,7 @@ async function handleHackers(
 			net,
 		);
 	}
+	await attachBadgesToMembers(shaped, siteUrl);
 
 	return json(
 		{
@@ -1905,6 +2016,7 @@ async function handleMember(
 	if (url.searchParams.get("tips") === "1") {
 		await attachTipCounters([shaped], new Map([[label, record]]), net);
 	}
+	await attachBadgesToMembers([shaped], url.origin);
 
 	return json({ data: shaped, network: net.name }, 200, {
 		...cacheHeaders({ cdnTtl: 60, browserTtl: 30, swr: 300, vary: "query=tips" }),
@@ -2412,6 +2524,30 @@ async function handleShareCard(
 		siteUrl,
 	});
 	const profileUrl = getProfileShareUrl(normalizedLabel, siteUrl);
+	// Resolve primary domain status so badges appear on primary share cards only.
+	let shareBadges: ShareBadgeItem[] = [];
+	try {
+		const selfEntry = { name: fullName, owner: result.domain.owner, profile };
+		let siblings = [selfEntry];
+		try {
+			const owned = await fetchOwnerCandidates(result.domain.owner, net);
+			if (owned.length > 0) siblings = owned;
+		} catch {
+			// Fall back to this domain alone.
+		}
+		if (resolvePrimary(result.domain.owner, siblings) === fullName) {
+			const awards = await getBadgesForWallet(result.domain.owner, siteUrl);
+			shareBadges = awards.map((a) => ({
+				slug: a.badgeSlug,
+				shortName: a.shortName,
+				note: a.note,
+				icon: a.icon,
+				accentColor: a.accentColor,
+			}));
+		}
+	} catch {
+		shareBadges = [];
+	}
 	const svg = buildProfileShareSvgWithPaths({
 		...PROFILE_SHARE_SIZES.og,
 		preset: defaults.preset,
@@ -2421,6 +2557,7 @@ async function handleShareCard(
 		fullName,
 		profileUrl,
 		statusLabel: formatShareStatus(profile.status),
+		badges: shareBadges,
 	});
 	// With vector paths, no font rendering needed - count paths instead
 	const pathNodeCount = (svg.match(/<path\b/g) ?? []).length;
@@ -2914,6 +3051,13 @@ export default async function handler(
 		return auth.default(req, ctx);
 	}
 
+	// Delegate ALL /api/v1/badges* requests (including OPTIONS preflight) to badges.mts
+	// so CORS headers include Authorization and X-Active-Domain.
+	if (resource === "badges") {
+		const badges = await import("./badges.mts");
+		return badges.default(req, ctx);
+	}
+
 	if (req.method === "OPTIONS") {
 		return new Response(null, { status: 204, headers: CORS_HEADERS });
 	}
@@ -3041,6 +3185,9 @@ export default async function handler(
 					`/api/v1/members`,
 					`/api/v1/members/:name`,
 					`/api/v1/hackers`,
+					`/api/v1/badges`,
+					`/api/v1/badges/wallet/:address`,
+					`/api/v1/badges/domain/:name`,
 					`/api/v1/projects`,
 					`/api/v1/domains?limit=50`,
 					`/api/v1/domain/:name`,

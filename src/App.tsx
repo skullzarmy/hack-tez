@@ -36,6 +36,7 @@ const ProjectPage = lazy(() => import("./pages/ProjectPage"));
 const Chat = lazy(() => import("./components/chat/ChatPage"));
 const WikiApp = lazy(() => import("./pages/WikiApp"));
 const Arcade = lazy(() => import("./pages/Arcade"));
+const AdminBadges = lazy(() => import("./pages/AdminBadges"));
 const Labs = lazy(() => import("./pages/Labs"));
 const LabDetail = lazy(() => import("./pages/LabDetail"));
 const ColdMilk = lazy(() => import("./pages/labs/ColdMilk"));
@@ -232,7 +233,7 @@ function ThemeSwitcher({ theme, setTheme }: { theme: Theme; setTheme: (t: Theme)
 
 function Nav({ theme, setTheme }: { theme: Theme; setTheme: (t: Theme) => void }) {
     const [open, setOpen] = useState(false);
-    const { domain } = useTezos();
+    const { domain, isAdmin } = useTezos();
 
     return (
         <nav className="nav" aria-label="Site navigation">
@@ -352,6 +353,17 @@ function Nav({ theme, setTheme }: { theme: Theme; setTheme: (t: Theme) => void }
                                     >
                                         Manifesto
                                     </a>
+                                    {isAdmin && (
+                                        <a
+                                            href="/admin/badges"
+                                            role="menuitem"
+                                            className="nav-drawer-link"
+                                            style={{ color: "var(--accent)" }}
+                                            onClick={() => setOpen(false)}
+                                        >
+                                            Badges Admin
+                                        </a>
+                                    )}
                                 </div>
                             </div>
                         )}
@@ -424,6 +436,7 @@ export function AppShell() {
                     <Route path="/chat" element={<Suspense fallback={null}><Chat /></Suspense>} />
                     <Route path="/wiki/*" element={<Suspense fallback={null}><WikiApp /></Suspense>} />
                     <Route path="/arcade/*" element={<Suspense fallback={null}><Arcade /></Suspense>} />
+                    <Route path="/admin/badges" element={<Suspense fallback={null}><AdminBadges /></Suspense>} />
                     <Route path="/labs" element={<Suspense fallback={null}><Labs /></Suspense>} />
                     <Route path="/labs/coldmilk" element={<Suspense fallback={null}><ColdMilk /></Suspense>} />
                     <Route path="/labs/matter-reaper" element={<Suspense fallback={null}><MatterReaper /></Suspense>} />

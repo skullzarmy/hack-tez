@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
+import type { BadgeAward } from "../types/badges";
 import type { HackProfile } from "../types/profile";
 import { truncateAddr } from "./useRecentActivity";
 
@@ -9,6 +10,10 @@ export interface HackerEntry {
     ownerShort: string;
     address: string | null;
     profile: HackProfile;
+    /** True when this is its owner's designated primary domain */
+    primary?: boolean;
+    /** Admin-assigned badges (populated on the wallet's primary domain only) */
+    badges: BadgeAward[];
     /** Registration timestamp from the builders API (if available) */
     timestamp: Date | null;
     /** Registration opHash — hackatar seed */
@@ -22,6 +27,8 @@ interface DomainsApiRecord {
     address: string | null;
     registeredAt: string | null;
     opHash: string | null;
+    primary?: boolean;
+    badges?: BadgeAward[];
     profile: HackProfile;
 }
 
@@ -39,6 +46,8 @@ async function fetchHackers(): Promise<HackerEntry[]> {
         ownerShort: truncateAddr(d.owner),
         address: d.address,
         profile: d.profile,
+        primary: d.primary,
+        badges: Array.isArray(d.badges) ? d.badges : [],
         timestamp: d.registeredAt ? new Date(d.registeredAt) : null,
         opHash: d.opHash,
     }));

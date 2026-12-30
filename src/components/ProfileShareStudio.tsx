@@ -5,6 +5,11 @@ import { TezCityIcon } from "./icons/TezCityIcon";
 import config, { siteUrl } from "../config/tezos";
 import { buildTezCityShareIntentUrl } from "../lib/tezcity";
 import {
+	formatBadgeChipLabel,
+	type BadgeAward,
+	type BadgeIconId,
+} from "../types/badges";
+import {
 	buildProfileShareIntentText,
 	formatShareStatus,
 	getDefaultProfileShareState,
@@ -23,6 +28,7 @@ interface ProfileShareStudioProps {
 	avatarUrl?: string | null;
 	bio?: string;
 	status?: string;
+	badges?: BadgeAward[];
 }
 
 const FIELD_LABEL: React.CSSProperties = {
@@ -418,6 +424,93 @@ function drawPattern(
 	}
 }
 
+function drawCanvasBadgeGlyph(
+	ctx: CanvasRenderingContext2D,
+	icon: BadgeIconId,
+	cx: number,
+	cy: number,
+	r: number,
+	color: string,
+) {
+	ctx.save();
+	ctx.strokeStyle = color;
+	ctx.fillStyle = `${color}30`;
+	ctx.lineWidth = Math.max(1.5, r * 0.17);
+	ctx.beginPath();
+	if (icon === "weekly-honor") {
+		for (let i = 0; i < 6; i += 1) {
+			const angle = (Math.PI / 3) * i - Math.PI / 2;
+			const px = cx + Math.cos(angle) * r;
+			const py = cy + Math.sin(angle) * r;
+			if (i === 0) ctx.moveTo(px, py);
+			else ctx.lineTo(px, py);
+		}
+		ctx.closePath();
+		ctx.fill();
+		ctx.stroke();
+	} else if (icon === "grand-honor") {
+		for (let i = 0; i < 8; i += 1) {
+			const angle = (Math.PI / 4) * i - Math.PI / 8;
+			const px = cx + Math.cos(angle) * r;
+			const py = cy + Math.sin(angle) * r;
+			if (i === 0) ctx.moveTo(px, py);
+			else ctx.lineTo(px, py);
+		}
+		ctx.closePath();
+		ctx.fill();
+		ctx.stroke();
+	} else if (icon === "collectors-cup" || icon === "trophy") {
+		ctx.moveTo(cx - r * 0.72, cy - r * 0.65);
+		ctx.lineTo(cx + r * 0.72, cy - r * 0.65);
+		ctx.lineTo(cx + r * 0.42, cy + r * 0.25);
+		ctx.lineTo(cx - r * 0.42, cy + r * 0.25);
+		ctx.closePath();
+		ctx.fill();
+		ctx.stroke();
+		ctx.beginPath();
+		ctx.moveTo(cx, cy + r * 0.25);
+		ctx.lineTo(cx, cy + r * 0.72);
+		ctx.moveTo(cx - r * 0.5, cy + r * 0.72);
+		ctx.lineTo(cx + r * 0.5, cy + r * 0.72);
+		ctx.stroke();
+	} else if (icon === "diamond") {
+		ctx.moveTo(cx, cy - r * 0.85);
+		ctx.lineTo(cx + r * 0.85, cy);
+		ctx.lineTo(cx, cy + r * 0.85);
+		ctx.lineTo(cx - r * 0.85, cy);
+		ctx.closePath();
+		ctx.fill();
+		ctx.stroke();
+	} else if (icon === "shield") {
+		ctx.moveTo(cx, cy - r * 0.85);
+		ctx.lineTo(cx + r * 0.78, cy - r * 0.48);
+		ctx.lineTo(cx + r * 0.68, cy + r * 0.2);
+		ctx.lineTo(cx, cy + r * 0.9);
+		ctx.lineTo(cx - r * 0.68, cy + r * 0.2);
+		ctx.lineTo(cx - r * 0.78, cy - r * 0.48);
+		ctx.closePath();
+		ctx.fill();
+		ctx.stroke();
+	} else if (icon === "circuit") {
+		ctx.rect(cx - r * 0.58, cy - r * 0.58, r * 1.16, r * 1.16);
+		ctx.fill();
+		ctx.stroke();
+	} else {
+		for (let i = 0; i < 10; i += 1) {
+			const rad = i % 2 === 0 ? r * 0.9 : r * 0.42;
+			const angle = (Math.PI / 5) * i - Math.PI / 2;
+			const px = cx + Math.cos(angle) * rad;
+			const py = cy + Math.sin(angle) * rad;
+			if (i === 0) ctx.moveTo(px, py);
+			else ctx.lineTo(px, py);
+		}
+		ctx.closePath();
+		ctx.fill();
+		ctx.stroke();
+	}
+	ctx.restore();
+}
+
 function drawCard(
 	canvas: HTMLCanvasElement,
 	state: ProfileShareState,
@@ -425,6 +518,7 @@ function drawCard(
 	profileUrl: string,
 	statusLabel: string | undefined,
 	avatarImage: HTMLImageElement | null,
+	badges: BadgeAward[] = [],
 ) {
 	const ctx = canvas.getContext("2d");
 	if (!ctx) return;
@@ -552,11 +646,13 @@ function drawCard(
 		titleTop + titleLines.length * Math.round(width * 0.076) + 20;
 	ctx.fillStyle = preset.muted;
 	ctx.font = `${Math.round(width * 0.029)}px system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+	const visibleBadges = state.showBadges ? badges : [];
+	const hasBadges = visibleBadges.length > 0;
 	const subtitleLines = wrapCanvasText(
 		ctx,
 		state.subtitle,
 		contentRight - contentX,
-		state.format === "og" ? 3 : 4,
+		hasBadges ? (state.format === "og" ? 2 : 3) : state.format === "og" ? 3 : 4,
 	);
 	subtitleLines.forEach((line, index) => {
 		ctx.fillText(
@@ -565,6 +661,64 @@ function drawCard(
 			subtitleTop + index * Math.round(width * 0.039),
 		);
 	});
+
+	if (hasBadges) {
+		const pillFontSize = Math.round(width * 0.0155);
+		const pillH = Math.round(pillFontSize * 2.15);
+		const pillY =
+			panelY + panelHeight - panelInset - Math.round(width * 0.05) - pillH - 18;
+		ctx.font = `700 ${pillFontSize}px "Space Mono", "Courier New", monospace`;
+		ctx.textBaseline = "middle";
+		ctx.textAlign = "left";
+		let curX = contentX;
+		let shown = 0;
+		for (const badge of visibleBadges.slice(0, 3)) {
+			const labelText = formatBadgeChipLabel(badge).toUpperCase();
+			const color =
+				state.preset === "mono-poster" ? preset.accent : badge.accentColor;
+			const glyphSlot = Math.round(pillH * 0.72);
+			const textW = ctx.measureText(labelText).width;
+			const pillW = Math.round(glyphSlot + textW + pillFontSize * 1.15);
+			if (curX + pillW > contentRight - Math.round(pillH * 1.5) && shown > 0)
+				break;
+			ctx.fillStyle = `${color}20`;
+			drawRoundedRect(ctx, curX, pillY, pillW, pillH, 6);
+			ctx.fill();
+			ctx.strokeStyle = color;
+			ctx.lineWidth = 2;
+			drawRoundedRect(ctx, curX, pillY, pillW, pillH, 6);
+			ctx.stroke();
+			drawCanvasBadgeGlyph(
+				ctx,
+				badge.icon,
+				curX + Math.round(pillH * 0.48),
+				pillY + pillH / 2,
+				Math.round(pillH * 0.25),
+				color,
+			);
+			ctx.fillStyle = state.preset === "mono-poster" ? preset.text : color;
+			ctx.fillText(labelText, curX + glyphSlot + Math.round(pillFontSize * 0.25), pillY + pillH / 2 + 1);
+			curX += pillW + Math.round(width * 0.01);
+			shown += 1;
+		}
+		const remaining = visibleBadges.length - shown;
+		if (remaining > 0 && curX + pillH < contentRight) {
+			const moreText = `+${remaining}`;
+			const moreW = Math.round(ctx.measureText(moreText).width + pillFontSize * 1.4);
+			ctx.fillStyle = `${preset.muted}22`;
+			drawRoundedRect(ctx, curX, pillY, moreW, pillH, 6);
+			ctx.fill();
+			ctx.strokeStyle = `${preset.muted}88`;
+			ctx.lineWidth = 2;
+			drawRoundedRect(ctx, curX, pillY, moreW, pillH, 6);
+			ctx.stroke();
+			ctx.fillStyle = preset.muted;
+			ctx.textAlign = "center";
+			ctx.fillText(moreText, curX + moreW / 2, pillY + pillH / 2 + 1);
+			ctx.textAlign = "left";
+		}
+		ctx.textBaseline = "top";
+	}
 
 	ctx.fillStyle = preset.accent;
 	ctx.font = `700 ${Math.round(width * 0.022)}px "Space Mono", "Courier New", monospace`;
@@ -595,6 +749,7 @@ export function ProfileShareStudio({
 	avatarUrl,
 	bio,
 	status,
+	badges = [],
 }: ProfileShareStudioProps) {
 	const [open, setOpen] = useState(false);
 	const [state, setState] = useState<ProfileShareState>(() =>
@@ -662,8 +817,9 @@ export function ProfileShareStudio({
 			profileUrl,
 			statusLabel,
 			avatarImage,
+			badges,
 		);
-	}, [avatarImage, fullName, open, profileUrl, state, statusLabel]);
+	}, [avatarImage, badges, fullName, open, profileUrl, state, statusLabel]);
 
 	useEffect(() => {
 		if (!message) return;
@@ -691,6 +847,7 @@ export function ProfileShareStudio({
 			profileUrl,
 			statusLabel,
 			overrideAvatarImage,
+			badges,
 		);
 	}
 
@@ -1071,6 +1228,32 @@ export function ProfileShareStudio({
 						>
 							All three sliders apply to every preset.
 						</div>
+
+						{badges.length > 0 && (
+							<label
+								style={{
+									display: "inline-flex",
+									alignItems: "center",
+									gap: "0.5rem",
+									cursor: "pointer",
+									fontSize: "0.75rem",
+									color: "var(--fg-2)",
+								}}
+							>
+								<input
+									type="checkbox"
+									checked={state.showBadges}
+									onChange={(event) =>
+										setState((current) => ({
+											...current,
+											showBadges: event.target.checked,
+										}))
+									}
+									style={CHECKBOX_STYLE}
+								/>
+								Show badges ({badges.length})
+							</label>
+						)}
 
 						<div>
 							<label htmlFor="share-title" style={FIELD_LABEL}>
