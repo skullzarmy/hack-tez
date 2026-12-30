@@ -1,3 +1,5 @@
+import type { ShareBadgeItem } from "../types/badges";
+
 export type ProfileSharePreset = "circuit-hero" | "scanline-glitch" | "mono-poster";
 export type ProfileShareFormat = "og" | "portrait" | "square";
 
@@ -12,6 +14,7 @@ export interface ProfileShareState {
     glitchIntensity: number;
     templateColor: string;
     monoInvert: boolean;
+    showBadges: boolean;
 }
 
 export interface ProfileShareSeed {
@@ -34,6 +37,7 @@ export interface ProfileShareSvgOptions {
     fullName: string;
     profileUrl: string;
     statusLabel?: string;
+    badges?: ShareBadgeItem[];
 }
 
 export const PROFILE_SHARE_SIZES: Record<ProfileShareFormat, { width: number; height: number }> = {
@@ -103,6 +107,7 @@ export function getDefaultProfileShareState(seed: ProfileShareSeed): ProfileShar
         glitchIntensity: 44,
         templateColor: "#5bff8a",
         monoInvert: false,
+        showBadges: true,
     };
 }
 

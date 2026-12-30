@@ -14,8 +14,9 @@ import {
 } from "@icons-pack/react-simple-icons";
 import { ArrowLeft, Globe } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useParams } from "react-router-dom";
+import { Link, useParams } from "react-router-dom";
 import { Hackatar } from "../components/Hackatar";
+import { BadgeShelf } from "../components/badges/BadgeShelf";
 import {
 	ProfileEditFormBody,
 	useProfileEdit,
@@ -31,6 +32,7 @@ import { teztreeProfileUrl } from "../lib/teztree";
 import { useTezos } from "../context/TezosContext";
 import { useBlueskyHandle } from "../hooks/useBlueskyHandle";
 import { usePageMeta } from "../hooks/usePageMeta";
+import { useProfileBadges } from "../hooks/useProfileBadges";
 import { useTedContracts } from "../hooks/useTedContracts";
 import { avatarThumbnail, useAvatarSrc } from "../lib/avatarUrl";
 import type { DomainRecord } from "../lib/domains";
@@ -375,7 +377,7 @@ function ProfileSkeleton() {
 
 export default function Profile() {
 	const { subdomain } = useParams<{ subdomain: string }>();
-	const { address: walletAddress } = useTezos();
+	const { address: walletAddress, isAdmin } = useTezos();
 	const tedContracts = useTedContracts();
 	const [record, setRecord] = useState<DomainRecord | null>(null);
 	const [loading, setLoading] = useState(true);
@@ -447,6 +449,7 @@ export default function Profile() {
 	// pre-load value of profile.bluesky is safe.
 	const bskyDisplayHandle = useBlueskyHandle(record?.profile.bluesky);
 	const avatar = useAvatarSrc(label, 96);
+	const { badges } = useProfileBadges(label, refreshKey);
 
 	// ── Loading State ────────────────────────────────────────────────
 	if (loading) return <ProfileSkeleton />;
@@ -511,6 +514,7 @@ export default function Profile() {
 		profile.skills?.length ||
 		profile.projects?.length ||
 		profile.location ||
+		badges.length > 0 ||
 		tipJarIsLive(profile.tips) ||
 		SOCIAL_PLATFORMS.some((p) => !!profile[p.field])
 	);
@@ -609,6 +613,25 @@ export default function Profile() {
 						</button>
 					)}
 
+					{isAdmin && !editState.editing && (
+						<Link
+							to={`/admin/badges?wallet=${encodeURIComponent(owner)}`}
+							style={{
+								fontSize: "0.65rem",
+								color: "var(--accent)",
+								textDecoration: "none",
+								border: "1px solid var(--accent)",
+								borderRadius: "4px",
+								padding: "0.22rem 0.65rem",
+								letterSpacing: "0.06em",
+								textTransform: "uppercase",
+								fontFamily: "var(--font)",
+							}}
+						>
+							Grant badge →
+						</Link>
+					)}
+
 					{editState.editing && (
 						<span
 							style={{
@@ -659,8 +682,12 @@ export default function Profile() {
 								}
 								bio={profile.bio}
 								status={profile.status}
+								badges={badges}
 							/>
 						)}
+
+						{/* ── Badges ─────────────────────────────────────── */}
+						<BadgeShelf badges={badges} />
 
 						{/* ── Empty Profile ──────────────────────────────── */}
 						{!hasProfileData && (

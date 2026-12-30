@@ -1,6 +1,6 @@
 import { createContext, useContext, useState, useCallback, useEffect, useMemo, useRef, type ReactNode } from "react";
 import type { DAppClient } from "@tezos-x/octez.connect-sdk";
-import config, { hackchatUrl, siteUrl } from "../config/tezos";
+import config, { siteUrl } from "../config/tezos";
 import { resolveDisplayName } from "../lib/domains";
 import {
     setSession,
@@ -207,7 +207,7 @@ async function authenticateWallet(c: DAppClient, addr: string): Promise<AuthSess
     });
     const { signature, publicKey } = await signMessage(c, message);
 
-    const res = await fetch(`${hackchatUrl}/auth`, {
+    const res = await fetch("/api/v1/auth", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ address: addr, publicKey, signature, message }),
@@ -245,7 +245,7 @@ async function callRefresh(token: string, activeDomainOverride?: string): Promis
             Authorization: `Bearer ${token}`,
         };
         if (activeDomainOverride) headers["X-Active-Domain"] = activeDomainOverride;
-        const res = await fetch(`${hackchatUrl}/auth/refresh`, { method: "POST", headers });
+        const res = await fetch("/api/v1/auth/refresh", { method: "POST", headers });
         if (res.ok) {
             const data = (await res.json()) as AuthResponse;
             return {
@@ -720,7 +720,7 @@ export function TezosProvider({ children }: { children: ReactNode }) {
         const t = tokenRef.current;
         if (t) {
             try {
-                await fetch(`${hackchatUrl}/auth/logout`, {
+                await fetch("/api/v1/auth/logout", {
                     method: "POST",
                     headers: { Authorization: `Bearer ${t}` },
                 });
