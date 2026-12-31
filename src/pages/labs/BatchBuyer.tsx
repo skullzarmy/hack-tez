@@ -180,6 +180,40 @@ interface BagGroup {
     totalMutez: bigint;
 }
 
+const BAG_STORAGE_KEY = "hacktez:batch-buyer-bag:v1";
+
+function loadStoredBag(): Record<string, BagEntry> {
+    if (typeof sessionStorage === "undefined") return {};
+    try {
+        const raw = sessionStorage.getItem(BAG_STORAGE_KEY);
+        if (!raw) return {};
+        const parsed = JSON.parse(raw) as unknown;
+        if (!parsed || typeof parsed !== "object") return {};
+        const out: Record<string, BagEntry> = {};
+        for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+            if (!v || typeof v !== "object") continue;
+            const entry = v as Partial<BagEntry>;
+            if (
+                entry.token &&
+                typeof entry.token.fa2 === "string" &&
+                typeof entry.token.tokenId === "string" &&
+                Array.isArray(entry.token.listings) &&
+                typeof entry.qty === "number" &&
+                entry.qty > 0
+            ) {
+                const scope: MarketScope =
+                    entry.marketScope === "primary" || entry.marketScope === "secondary"
+                        ? entry.marketScope
+                        : "all";
+                out[k] = { token: entry.token, qty: entry.qty, marketScope: scope };
+            }
+        }
+        return out;
+    } catch {
+        return {};
+    }
+}
+
 interface ShareUrlOpts {
     ref?: string | null;
     creator?: string;
@@ -549,9 +583,32 @@ export default function BatchBuyer() {
     const abortRef = useRef<AbortController | null>(null);
 
     // Per-token persistent multi-collection bag & local exclusions
-    const [bag, setBag] = useState<Record<string, BagEntry>>({});
+    const [bag, setBag] = useState<Record<string, BagEntry>>(loadStoredBag);
     const [bagOpen, setBagOpen] = useState(false);
     const [excluded, setExcluded] = useState<Set<string>>(new Set());
+    const omniInputRef = useRef<HTMLInputElement | null>(null);
+
+    useEffect(() => {
+        if (typeof sessionStorage === "undefined") return;
+        try {
+            if (Object.keys(bag).length === 0) {
+                sessionStorage.removeItem(BAG_STORAGE_KEY);
+            } else {
+                sessionStorage.setItem(BAG_STORAGE_KEY, JSON.stringify(bag));
+            }
+        } catch {
+            // sessionStorage quota or private mode — keep working in memory
+        }
+    }, [bag]);
+
+    const focusOmniSearch = useCallback(() => {
+        setCollectionInput("");
+        const el = omniInputRef.current;
+        if (el) {
+            el.scrollIntoView({ behavior: "smooth", block: "center" });
+            el.focus();
+        }
+    }, []);
 
     // Progressive Omni Search state (Collections / Artists / Pieces)
     const [omni, setOmni] = useState<OmniState>(EMPTY_OMNI);
@@ -2121,7 +2178,7 @@ export default function BatchBuyer() {
     const isLargeContract = (preflight?.items ?? 0) > AUTO_LOAD_ITEM_LIMIT;
 
     return (
-        <div className="container" style={{ paddingBlock: "2.5rem 5rem", maxWidth: "1120px" }}>
+        <div className="container" style={{ paddingBlock: "2.5rem 5rem", maxWidth: "1360px" }}>
             <Link
                 to="/labs"
                 style={{
@@ -2191,6 +2248,8 @@ export default function BatchBuyer() {
                 <NetworkGate />
             ) : (
                 <>
+                    <div className="batch-buy-workspace">
+                    <div className="batch-buy-main">
                     {/* Section A: Omni-Search Command Bar */}
                     {(() => {
                         const intent = detectedIntentLabel(collectionInput);
@@ -2200,7 +2259,6 @@ export default function BatchBuyer() {
                             <form
                                 onSubmit={handleLoadSubmit}
                                 style={{
-                                    marginTop: "1.5rem",
                                     border: "1px solid var(--border-2)",
                                     background: "var(--bg-2)",
                                     padding: "1rem",
@@ -2230,6 +2288,7 @@ export default function BatchBuyer() {
                                             style={{ marginLeft: "0.65rem", color: "var(--fg-muted)", flexShrink: 0 }}
                                         />
                                         <input
+                                            ref={omniInputRef}
                                             id={collectionInputId}
                                             name="collection"
                                             type="text"
@@ -2853,6 +2912,92 @@ export default function BatchBuyer() {
                         >
                             // {loadError}
                         </p>
+                    )}
+
+                    {/* Back to search results pill when drilling into a result */}
+                    {omni.query && !omni.open && (
+                        <div style={{ marginTop: "0.85rem" }}>
+                            <button
+                                type="button"
+                                className="batch-buy-control"
+                                onClick={() => setOmni((prev) => ({ ...prev, open: true }))}
+                                style={{
+                                    ...ctrlBtn,
+                                    minHeight: "30px",
+                                    fontSize: "0.7rem",
+                                    borderColor: "var(--accent)",
+                                    color: "var(--accent)",
+                                }}
+                            >
+                                <ArrowLeft size={12} aria-hidden="true" />
+                                Back to search results ("{omni.query}")
+                            </button>
+                        </div>
+                    )}
+
+                    {/* Empty browse onboarding when nothing is loaded yet */}
+                    {workspaceMode === "none" && !omni.open && !preflightLoading && !loadError && (
+                        <section
+                            aria-label="How Batch Buyer works"
+                            style={{
+                                marginTop: "1rem",
+                                border: "1px solid var(--border)",
+                                background: "var(--bg-2)",
+                                padding: "1.25rem",
+                                fontFamily: "var(--font-mono)",
+                            }}
+                        >
+                            <p style={{ margin: "0 0 0.85rem 0", fontSize: "0.78rem", color: "var(--fg-muted)" }}>
+                                // how it works — build one multi-collection transaction
+                            </p>
+                            <ol
+                                style={{
+                                    listStyle: "none",
+                                    margin: 0,
+                                    padding: 0,
+                                    display: "grid",
+                                    gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))",
+                                    gap: "0.75rem",
+                                }}
+                            >
+                                {[
+                                    {
+                                        step: "01",
+                                        title: "Search or paste",
+                                        desc: "Artist, collection, piece, KT1, tz1, .tez, or .hack.tez.",
+                                    },
+                                    {
+                                        step: "02",
+                                        title: "Pick what you want",
+                                        desc: "Filter primary/secondary, set 1 of each, or tweak counts.",
+                                    },
+                                    {
+                                        step: "03",
+                                        title: "Add more & sign once",
+                                        desc: "Your Bulk Tx Bag stays right there while you browse more.",
+                                    },
+                                ].map((item) => (
+                                    <li
+                                        key={item.step}
+                                        style={{
+                                            border: "1px solid var(--border)",
+                                            background: "var(--bg)",
+                                            padding: "0.75rem",
+                                        }}
+                                    >
+                                        <span style={{ fontSize: "0.66rem", color: "var(--accent)" }}>
+                                            {item.step}
+                                        </span>
+                                        <div style={{ fontSize: "0.8rem", fontWeight: 700, margin: "0.2rem 0" }}>
+                                            {item.title}
+                                        </div>
+                                        <p style={{ margin: 0, fontSize: "0.7rem", color: "var(--fg-muted)", lineHeight: 1.45 }}>
+                                            {item.desc}
+                                        </p>
+                                    </li>
+                                ))}
+                            </ol>
+                        </section>
                     )}
 
                     {/* Section B-1: Artist Workspace Header + Collections Strip */}
@@ -3486,7 +3631,7 @@ export default function BatchBuyer() {
                                     onClick={clearBatchQty}
                                     style={ctrlBtn}
                                 >
-                                    Clear (0)
+                                    Clear view
                                 </button>
 
                                 <form
@@ -4031,20 +4176,32 @@ export default function BatchBuyer() {
                         </div>
                     )}
 
-                    {/* Section F: Expandable multi-collection bag + sticky checkout summary bar */}
+                    </div>{/* end .batch-buy-main */}
+
+                    {/* Persistent Desktop Bulk Tx Bag Sidebar (>= 980px) */}
+                    <aside className="batch-buy-sidebar" aria-label="Bulk transaction bag">
+                        <BulkTxPanel
+                            bagGroups={bagGroups}
+                            allocationMap={allocationMap}
+                            cartSummary={cartSummary}
+                            balanceMutez={balanceMutez}
+                            insufficientBalance={insufficientBalance}
+                            activeReferrer={activeReferrer}
+                            activeContract={preflight?.contract ?? null}
+                            onJumpCollection={(contract) => void runPreflight(contract, { syncUrl: true })}
+                            onRemoveCollection={removeCollectionFromBag}
+                            onSetQty={(tok, next, scope) => setBagQty(tok, next, scope)}
+                            onClearBag={clearBag}
+                            onAddMore={focusOmniSearch}
+                            onReview={() => void openReview()}
+                        />
+                    </aside>
+                    </div>{/* end .batch-buy-workspace */}
+
+                    {/* Section F: Mobile expandable multi-collection bag + sticky checkout summary bar (< 980px) */}
                     {(tokens.length > 0 || cartAllocations.length > 0) && (
-                        <div
-                            style={{
-                                position: "sticky",
-                                bottom: "0.75rem",
-                                marginTop: "1.5rem",
-                                zIndex: 10,
-                                display: "flex",
-                                flexDirection: "column",
-                                gap: "0",
-                            }}
-                        >
-                            {bagOpen && bagGroups.length > 0 && (
+                        <div className="batch-buy-mobile-dock">
+                            {bagOpen && (
                                 <section
                                     aria-label="Multi-collection bag"
                                     style={{
@@ -4068,183 +4225,55 @@ export default function BatchBuyer() {
                                         }}
                                     >
                                         <span style={{ fontSize: "0.74rem", fontWeight: 700, color: "var(--fg)" }}>
-                                            // bag · {cartSummary.tokenCount} item{cartSummary.tokenCount === 1 ? "" : "s"} across{" "}
-                                            {bagGroups.length} collection{bagGroups.length === 1 ? "" : "s"}
+                                            // BULK TX BAG · {cartSummary.tokenCount} item{cartSummary.tokenCount === 1 ? "" : "s"}
+                                            {bagGroups.length > 0
+                                                ? ` across ${bagGroups.length} collection${bagGroups.length === 1 ? "" : "s"}`
+                                                : ""}
                                         </span>
-                                        <button
-                                            type="button"
-                                            className="batch-buy-control"
-                                            onClick={clearBag}
-                                            style={{ ...ctrlBtn, minHeight: "28px", fontSize: "0.68rem", color: "var(--err)", borderColor: "var(--err)" }}
-                                        >
-                                            <Trash2 size={11} aria-hidden="true" />
-                                            Clear bag
-                                        </button>
-                                    </div>
-
-                                    {bagGroups.length > 1 && (
-                                        <div style={{ display: "flex", flexWrap: "wrap", gap: "0.35rem", marginBottom: "0.75rem" }}>
-                                            {bagGroups.map((g) => (
-                                                <button
-                                                    key={g.contract}
-                                                    type="button"
-                                                    className="batch-buy-control"
-                                                    onClick={() => void runPreflight(g.contract, { syncUrl: true })}
-                                                    style={{
-                                                        ...ctrlBtn,
-                                                        minHeight: "26px",
-                                                        fontSize: "0.66rem",
-                                                        padding: "0.18rem 0.5rem",
-                                                        borderColor: preflight?.contract === g.contract ? "var(--accent)" : "var(--border-2)",
-                                                        color: preflight?.contract === g.contract ? "var(--accent)" : "var(--fg)",
-                                                    }}
-                                                >
-                                                    {g.name} ({g.entries.length})
-                                                </button>
-                                            ))}
-                                        </div>
-                                    )}
-
-                                    <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
-                                        {bagGroups.map((g) => (
-                                            <div
-                                                key={g.contract}
-                                                style={{
-                                                    border: "1px solid var(--border)",
-                                                    background: "var(--bg-2)",
-                                                    padding: "0.6rem 0.75rem",
-                                                }}
+                                        {bagGroups.length > 0 && (
+                                            <button
+                                                type="button"
+                                                className="batch-buy-control"
+                                                onClick={clearBag}
+                                                style={{ ...ctrlBtn, minHeight: "28px", fontSize: "0.68rem", color: "var(--err)", borderColor: "var(--err)" }}
                                             >
-                                                <div
-                                                    style={{
-                                                        display: "flex",
-                                                        flexWrap: "wrap",
-                                                        alignItems: "center",
-                                                        justifyContent: "space-between",
-                                                        gap: "0.4rem",
-                                                        marginBottom: "0.45rem",
-                                                        paddingBottom: "0.35rem",
-                                                        borderBottom: "1px solid var(--border)",
-                                                    }}
-                                                >
-                                                    <button
-                                                        type="button"
-                                                        className="batch-buy-control"
-                                                        onClick={() => void runPreflight(g.contract, { syncUrl: true })}
-                                                        style={{
-                                                            background: "transparent",
-                                                            border: "none",
-                                                            padding: 0,
-                                                            cursor: "pointer",
-                                                            fontFamily: "var(--font-mono)",
-                                                            fontSize: "0.74rem",
-                                                            fontWeight: 700,
-                                                            color: "var(--accent)",
-                                                            textAlign: "left",
-                                                        }}
-                                                    >
-                                                        {g.name}
-                                                    </button>
-                                                    <div style={{ display: "inline-flex", alignItems: "center", gap: "0.5rem", fontSize: "0.68rem" }}>
-                                                        <span style={{ color: "var(--fg-muted)" }}>
-                                                            {g.totalEditions} ed · <strong style={{ color: "var(--ok)" }}>{mutezToTez(g.totalMutez.toString())} ꜩ</strong>
-                                                        </span>
-                                                        <button
-                                                            type="button"
-                                                            className="batch-buy-control"
-                                                            onClick={() => removeCollectionFromBag(g.contract)}
-                                                            style={{
-                                                                background: "transparent",
-                                                                border: "1px solid var(--border-2)",
-                                                                color: "var(--fg-muted)",
-                                                                fontSize: "0.62rem",
-                                                                padding: "0.1rem 0.4rem",
-                                                                cursor: "pointer",
-                                                                fontFamily: "var(--font-mono)",
-                                                            }}
-                                                        >
-                                                            Remove
-                                                        </button>
-                                                    </div>
-                                                </div>
-
-                                                <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: "0.4rem" }}>
-                                                    {g.entries.map((entry) => {
-                                                        const k = tokenKey(entry.token);
-                                                        const alloc = allocationMap.get(k);
-                                                        const { maxBuyable } = filterTokenListingsByMarket(entry.token, entry.marketScope);
-                                                        return (
-                                                            <li
-                                                                key={k}
-                                                                style={{
-                                                                    display: "flex",
-                                                                    flexWrap: "wrap",
-                                                                    alignItems: "center",
-                                                                    justifyContent: "space-between",
-                                                                    gap: "0.5rem",
-                                                                    fontSize: "0.72rem",
-                                                                }}
-                                                            >
-                                                                <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", minWidth: 0, flex: "1 1 180px" }}>
-                                                                    <TokenThumb
-                                                                        displayUri={entry.token.displayUri}
-                                                                        thumbnailUri={entry.token.thumbnailUri}
-                                                                        alt={entry.token.name}
-                                                                        size={30}
-                                                                    />
-                                                                    <div style={{ minWidth: 0 }}>
-                                                                        <div
-                                                                            title={entry.token.name}
-                                                                            style={{
-                                                                                overflow: "hidden",
-                                                                                textOverflow: "ellipsis",
-                                                                                whiteSpace: "nowrap",
-                                                                                color: "var(--fg)",
-                                                                            }}
-                                                                        >
-                                                                            {entry.token.name}
-                                                                        </div>
-                                                                        <div style={{ fontSize: "0.62rem", color: "var(--fg-muted)" }}>
-                                                                            #{entry.token.tokenId}
-                                                                            {entry.marketScope !== "all" ? ` · ${entry.marketScope}` : ""}
-                                                                        </div>
-                                                                    </div>
-                                                                </div>
-                                                                <div style={{ display: "inline-flex", alignItems: "center", gap: "0.55rem" }}>
-                                                                    <QtyStepper
-                                                                        token={entry.token}
-                                                                        max={maxBuyable}
-                                                                        value={entry.qty}
-                                                                        disabled={maxBuyable <= 0}
-                                                                        onChange={(next) => setBagQty(entry.token, next, entry.marketScope)}
-                                                                    />
-                                                                    <span style={{ minWidth: "4.5rem", textAlign: "right", color: "var(--ok)" }}>
-                                                                        {alloc ? `${mutezToTez(alloc.totalMutez.toString())} ꜩ` : "—"}
-                                                                    </span>
-                                                                    <button
-                                                                        type="button"
-                                                                        className="batch-buy-control"
-                                                                        aria-label={`Remove ${entry.token.name} from bag`}
-                                                                        onClick={() => setBagQty(entry.token, 0, entry.marketScope)}
-                                                                        style={{
-                                                                            background: "transparent",
-                                                                            border: "none",
-                                                                            color: "var(--fg-muted)",
-                                                                            cursor: "pointer",
-                                                                            padding: "0.2rem",
-                                                                            display: "inline-flex",
-                                                                        }}
-                                                                    >
-                                                                        <Trash2 size={13} aria-hidden="true" />
-                                                                    </button>
-                                                                </div>
-                                                            </li>
-                                                        );
-                                                    })}
-                                                </ul>
-                                            </div>
-                                        ))}
+                                                <Trash2 size={11} aria-hidden="true" />
+                                                Clear all
+                                            </button>
+                                        )}
                                     </div>
+                                    <BagGroupsList
+                                        bagGroups={bagGroups}
+                                        allocationMap={allocationMap}
+                                        activeContract={preflight?.contract ?? null}
+                                        onJumpCollection={(contract) => {
+                                            setBagOpen(false);
+                                            void runPreflight(contract, { syncUrl: true });
+                                        }}
+                                        onRemoveCollection={removeCollectionFromBag}
+                                        onSetQty={(tok, next, scope) => setBagQty(tok, next, scope)}
+                                    />
+                                    <button
+                                        type="button"
+                                        className="batch-buy-control"
+                                        onClick={() => {
+                                            setBagOpen(false);
+                                            focusOmniSearch();
+                                        }}
+                                        style={{
+                                            ...ctrlBtn,
+                                            width: "100%",
+                                            justifyContent: "center",
+                                            marginTop: "0.75rem",
+                                            borderStyle: "dashed",
+                                            borderColor: "var(--accent)",
+                                            color: "var(--accent)",
+                                            background: "transparent",
+                                        }}
+                                    >
+                                        <Plus size={13} aria-hidden="true" />
+                                        Add another collection or piece
+                                    </button>
                                 </section>
                             )}
 
@@ -4273,7 +4302,7 @@ export default function BatchBuyer() {
                                 >
                                     <span>
                                         <strong>{cartSummary.tokenCount}</strong> token{cartSummary.tokenCount === 1 ? "" : "s"} ·{" "}
-                                        <strong>{cartSummary.totalEditions}</strong> edition{cartSummary.totalEditions === 1 ? "" : "s"} ·{" "}
+                                        <strong>{cartSummary.totalEditions}</strong> ed ·{" "}
                                         <strong style={{ color: "var(--ok)" }}>
                                             {mutezToTez(cartSummary.totalMutez.toString())} ꜩ
                                         </strong>
@@ -4285,52 +4314,34 @@ export default function BatchBuyer() {
                                     )}
                                     {cartSummary.estOps > 0 && (
                                         <span style={{ color: "var(--fg-muted)", fontSize: "0.7rem" }}>
-                                            est. {cartSummary.estSigs} sig{cartSummary.estSigs === 1 ? "" : "s"} ({cartSummary.estOps} ops)
-                                        </span>
-                                    )}
-                                    {balanceMutez !== null && (
-                                        <span
-                                            style={{
-                                                fontSize: "0.7rem",
-                                                color: insufficientBalance ? "var(--err)" : "var(--fg-muted)",
-                                            }}
-                                        >
-                                            bal: {mutezToTez(balanceMutez)} ꜩ
-                                            {insufficientBalance ? " (insufficient)" : ""}
-                                        </span>
-                                    )}
-                                    {activeReferrer && (
-                                        <span style={{ fontSize: "0.7rem", color: "var(--info)" }}>
-                                            ref: {shortAddr(activeReferrer)}
+                                            est. {cartSummary.estSigs} sig{cartSummary.estSigs === 1 ? "" : "s"}
                                         </span>
                                     )}
                                 </div>
 
                                 <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "0.5rem" }}>
-                                    {cartSummary.tokenCount > 0 && (
-                                        <button
-                                            type="button"
-                                            className="batch-buy-control"
-                                            aria-expanded={bagOpen}
-                                            onClick={() => setBagOpen((v) => !v)}
+                                    <button
+                                        type="button"
+                                        className="batch-buy-control"
+                                        aria-expanded={bagOpen}
+                                        onClick={() => setBagOpen((v) => !v)}
+                                        style={{
+                                            ...ctrlBtn,
+                                            borderColor: bagOpen ? "var(--accent)" : "var(--border-2)",
+                                            color: bagOpen ? "var(--accent)" : "var(--fg)",
+                                        }}
+                                    >
+                                        <ShoppingBag size={13} aria-hidden="true" />
+                                        Bag ({cartSummary.tokenCount})
+                                        <ChevronDown
+                                            size={13}
+                                            aria-hidden="true"
                                             style={{
-                                                ...ctrlBtn,
-                                                borderColor: bagOpen ? "var(--accent)" : "var(--border-2)",
-                                                color: bagOpen ? "var(--accent)" : "var(--fg)",
+                                                transform: bagOpen ? "rotate(180deg)" : "rotate(0deg)",
+                                                transition: "transform 160ms ease",
                                             }}
-                                        >
-                                            <ShoppingBag size={13} aria-hidden="true" />
-                                            Bag ({cartSummary.tokenCount})
-                                            <ChevronDown
-                                                size={13}
-                                                aria-hidden="true"
-                                                style={{
-                                                    transform: bagOpen ? "rotate(180deg)" : "rotate(0deg)",
-                                                    transition: "transform 160ms ease",
-                                                }}
-                                            />
-                                        </button>
-                                    )}
+                                        />
+                                    </button>
                                     <button
                                         type="button"
                                         className="batch-buy-control"
@@ -4341,14 +4352,14 @@ export default function BatchBuyer() {
                                             borderColor: cartSummary.totalEditions > 0 ? "var(--ok)" : "var(--border)",
                                             color: cartSummary.totalEditions > 0 ? "var(--ok)" : "var(--fg-muted)",
                                             fontWeight: 700,
-                                            padding: "0.5rem 1.15rem",
-                                            fontSize: "0.8rem",
+                                            padding: "0.5rem 1rem",
+                                            fontSize: "0.78rem",
                                             cursor: cartSummary.totalEditions > 0 ? "pointer" : "not-allowed",
                                         }}
                                     >
                                         {cartSummary.totalEditions > 0
-                                            ? `Review & Buy · ${mutezToTez(cartSummary.totalMutez.toString())} ꜩ →`
-                                            : "Select tokens to buy"}
+                                            ? `Review · ${mutezToTez(cartSummary.totalMutez.toString())} ꜩ →`
+                                            : "Add works"}
                                     </button>
                                 </div>
                             </div>
@@ -4382,6 +4393,354 @@ export default function BatchBuyer() {
                 </>
             )}
         </div>
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Persistent Bulk Tx Bag Panel (Desktop sidebar + shared groups list)
+// ---------------------------------------------------------------------------
+
+function BagGroupsList({
+    bagGroups,
+    allocationMap,
+    activeContract,
+    onJumpCollection,
+    onRemoveCollection,
+    onSetQty,
+}: {
+    bagGroups: BagGroup[];
+    allocationMap: Map<string, TokenAllocation>;
+    activeContract: string | null;
+    onJumpCollection: (contract: string) => void;
+    onRemoveCollection: (contract: string) => void;
+    onSetQty: (token: CollectionToken, next: number, scope: MarketScope) => void;
+}) {
+    if (bagGroups.length === 0) {
+        return (
+            <div style={{ padding: "0.75rem 0", fontSize: "0.72rem", color: "var(--fg-muted)", lineHeight: 1.55 }}>
+                <p style={{ margin: "0 0 0.5rem 0", color: "var(--fg)" }}>
+                    Your bulk tx is empty.
+                </p>
+                <p style={{ margin: 0 }}>
+                    Pick items from one collection, then search or paste another collection, artist, or piece — everything stays here and signs together in 1 transaction.
+                </p>
+            </div>
+        );
+    }
+
+    return (
+        <div style={{ display: "flex", flexDirection: "column", gap: "0.65rem" }}>
+            {bagGroups.map((g) => {
+                const isViewing = activeContract === g.contract;
+                return (
+                    <div
+                        key={g.contract}
+                        style={{
+                            border: `1px solid ${isViewing ? "var(--accent)" : "var(--border)"}`,
+                            background: "var(--bg-2)",
+                            padding: "0.55rem 0.65rem",
+                        }}
+                    >
+                        <div
+                            style={{
+                                display: "flex",
+                                alignItems: "center",
+                                justifyContent: "space-between",
+                                gap: "0.35rem",
+                                paddingBottom: "0.35rem",
+                                marginBottom: "0.4rem",
+                                borderBottom: "1px solid var(--border)",
+                            }}
+                        >
+                            <button
+                                type="button"
+                                className="batch-buy-control"
+                                onClick={() => onJumpCollection(g.contract)}
+                                title={`Browse ${g.name}`}
+                                style={{
+                                    background: "transparent",
+                                    border: "none",
+                                    padding: 0,
+                                    cursor: "pointer",
+                                    fontFamily: "var(--font-mono)",
+                                    fontSize: "0.72rem",
+                                    fontWeight: 700,
+                                    color: "var(--accent)",
+                                    textAlign: "left",
+                                    overflow: "hidden",
+                                    textOverflow: "ellipsis",
+                                    whiteSpace: "nowrap",
+                                    minWidth: 0,
+                                    flex: 1,
+                                }}
+                            >
+                                {g.name}
+                            </button>
+                            <span style={{ fontSize: "0.64rem", color: "var(--ok)", whiteSpace: "nowrap" }}>
+                                {mutezToTez(g.totalMutez.toString())} ꜩ
+                            </span>
+                            <button
+                                type="button"
+                                className="batch-buy-control"
+                                aria-label={`Remove ${g.name} from bag`}
+                                onClick={() => onRemoveCollection(g.contract)}
+                                style={{
+                                    background: "transparent",
+                                    border: "1px solid var(--border-2)",
+                                    color: "var(--fg-muted)",
+                                    fontSize: "0.58rem",
+                                    padding: "0.08rem 0.3rem",
+                                    cursor: "pointer",
+                                    fontFamily: "var(--font-mono)",
+                                }}
+                            >
+                                ×
+                            </button>
+                        </div>
+
+                        <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: "0.4rem" }}>
+                            {g.entries.map((entry) => {
+                                const k = tokenKey(entry.token);
+                                const alloc = allocationMap.get(k);
+                                const { maxBuyable } = filterTokenListingsByMarket(entry.token, entry.marketScope);
+                                return (
+                                    <li
+                                        key={k}
+                                        style={{
+                                            display: "flex",
+                                            flexDirection: "column",
+                                            gap: "0.28rem",
+                                            fontSize: "0.7rem",
+                                        }}
+                                    >
+                                        <div style={{ display: "flex", alignItems: "center", gap: "0.45rem", minWidth: 0 }}>
+                                            <TokenThumb
+                                                displayUri={entry.token.displayUri}
+                                                thumbnailUri={entry.token.thumbnailUri}
+                                                alt={entry.token.name}
+                                                size={28}
+                                            />
+                                            <div style={{ minWidth: 0, flex: 1 }}>
+                                                <div
+                                                    title={entry.token.name}
+                                                    style={{
+                                                        overflow: "hidden",
+                                                        textOverflow: "ellipsis",
+                                                        whiteSpace: "nowrap",
+                                                        color: "var(--fg)",
+                                                    }}
+                                                >
+                                                    {entry.token.name}
+                                                </div>
+                                                <div style={{ fontSize: "0.6rem", color: "var(--fg-muted)" }}>
+                                                    #{entry.token.tokenId}
+                                                    {entry.marketScope !== "all" ? ` · ${entry.marketScope}` : ""}
+                                                </div>
+                                            </div>
+                                            <button
+                                                type="button"
+                                                className="batch-buy-control"
+                                                aria-label={`Remove ${entry.token.name} from bag`}
+                                                onClick={() => onSetQty(entry.token, 0, entry.marketScope)}
+                                                style={{
+                                                    background: "transparent",
+                                                    border: "none",
+                                                    color: "var(--fg-muted)",
+                                                    cursor: "pointer",
+                                                    padding: "0.15rem",
+                                                    display: "inline-flex",
+                                                }}
+                                            >
+                                                <Trash2 size={12} aria-hidden="true" />
+                                            </button>
+                                        </div>
+                                        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "0.4rem" }}>
+                                            <QtyStepper
+                                                token={entry.token}
+                                                max={maxBuyable}
+                                                value={entry.qty}
+                                                disabled={maxBuyable <= 0}
+                                                onChange={(next) => onSetQty(entry.token, next, entry.marketScope)}
+                                            />
+                                            <span style={{ color: "var(--ok)", fontSize: "0.68rem", whiteSpace: "nowrap" }}>
+                                                {alloc ? `${mutezToTez(alloc.totalMutez.toString())} ꜩ` : "—"}
+                                            </span>
+                                        </div>
+                                    </li>
+                                );
+                            })}
+                        </ul>
+                    </div>
+                );
+            })}
+        </div>
+    );
+}
+
+function BulkTxPanel({
+    bagGroups,
+    allocationMap,
+    cartSummary,
+    balanceMutez,
+    insufficientBalance,
+    activeReferrer,
+    activeContract,
+    onJumpCollection,
+    onRemoveCollection,
+    onSetQty,
+    onClearBag,
+    onAddMore,
+    onReview,
+}: {
+    bagGroups: BagGroup[];
+    allocationMap: Map<string, TokenAllocation>;
+    cartSummary: {
+        tokenCount: number;
+        collectionCount: number;
+        totalEditions: number;
+        totalMutez: bigint;
+        estOps: number;
+        estSigs: number;
+    };
+    balanceMutez: string | null;
+    insufficientBalance: boolean;
+    activeReferrer: string | null;
+    activeContract: string | null;
+    onJumpCollection: (contract: string) => void;
+    onRemoveCollection: (contract: string) => void;
+    onSetQty: (token: CollectionToken, next: number, scope: MarketScope) => void;
+    onClearBag: () => void;
+    onAddMore: () => void;
+    onReview: () => void;
+}) {
+    return (
+        <>
+            <div
+                style={{
+                    padding: "0.75rem 0.9rem",
+                    borderBottom: "1px solid var(--border)",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: "0.5rem",
+                    background: "var(--bg-2)",
+                }}
+            >
+                <div style={{ minWidth: 0 }}>
+                    <div style={{ fontSize: "0.74rem", fontWeight: 700, color: "var(--fg)", display: "flex", alignItems: "center", gap: "0.4rem" }}>
+                        <ShoppingBag size={13} aria-hidden="true" style={{ color: "var(--accent)" }} />
+                        // BULK TX BAG
+                    </div>
+                    <div style={{ fontSize: "0.64rem", color: "var(--fg-muted)", marginTop: "0.15rem" }}>
+                        {cartSummary.tokenCount === 0
+                            ? "0 items queued"
+                            : `${cartSummary.tokenCount} item${cartSummary.tokenCount === 1 ? "" : "s"} · ${cartSummary.collectionCount} collection${cartSummary.collectionCount === 1 ? "" : "s"}`}
+                    </div>
+                </div>
+                {cartSummary.tokenCount > 0 && (
+                    <button
+                        type="button"
+                        className="batch-buy-control"
+                        onClick={onClearBag}
+                        style={{
+                            ...ctrlBtn,
+                            minHeight: "26px",
+                            fontSize: "0.64rem",
+                            padding: "0.15rem 0.45rem",
+                            color: "var(--err)",
+                            borderColor: "var(--err)",
+                        }}
+                    >
+                        Clear all
+                    </button>
+                )}
+            </div>
+
+            <div style={{ padding: "0.75rem 0.9rem", overflowY: "auto", flex: "1 1 auto", minHeight: 0 }}>
+                <BagGroupsList
+                    bagGroups={bagGroups}
+                    allocationMap={allocationMap}
+                    activeContract={activeContract}
+                    onJumpCollection={onJumpCollection}
+                    onRemoveCollection={onRemoveCollection}
+                    onSetQty={onSetQty}
+                />
+                <button
+                    type="button"
+                    className="batch-buy-control"
+                    onClick={onAddMore}
+                    style={{
+                        ...ctrlBtn,
+                        width: "100%",
+                        justifyContent: "center",
+                        marginTop: "0.75rem",
+                        borderStyle: "dashed",
+                        borderColor: "var(--accent)",
+                        color: "var(--accent)",
+                        background: "transparent",
+                        fontSize: "0.7rem",
+                    }}
+                >
+                    <Plus size={13} aria-hidden="true" />
+                    Add another collection or piece
+                </button>
+            </div>
+
+            <div
+                style={{
+                    padding: "0.85rem 0.9rem",
+                    borderTop: "1px solid var(--border-2)",
+                    background: "var(--bg-2)",
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: "0.5rem",
+                }}
+            >
+                <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.76rem" }}>
+                    <span style={{ color: "var(--fg-muted)" }}>
+                        {cartSummary.totalEditions} edition{cartSummary.totalEditions === 1 ? "" : "s"}
+                        {cartSummary.estOps > 0 ? ` · est. ${cartSummary.estSigs} sig${cartSummary.estSigs === 1 ? "" : "s"}` : ""}
+                    </span>
+                    <strong style={{ color: "var(--ok)" }}>
+                        {mutezToTez(cartSummary.totalMutez.toString())} ꜩ
+                    </strong>
+                </div>
+                {(balanceMutez !== null || activeReferrer) && (
+                    <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: "0.25rem", fontSize: "0.66rem" }}>
+                        {balanceMutez !== null && (
+                            <span style={{ color: insufficientBalance ? "var(--err)" : "var(--fg-muted)" }}>
+                                bal: {mutezToTez(balanceMutez)} ꜩ
+                                {insufficientBalance ? " (insufficient)" : ""}
+                            </span>
+                        )}
+                        {activeReferrer && (
+                            <span style={{ color: "var(--info)" }}>ref: {shortAddr(activeReferrer)}</span>
+                        )}
+                    </div>
+                )}
+                <button
+                    type="button"
+                    className="batch-buy-control"
+                    disabled={cartSummary.totalEditions === 0}
+                    onClick={onReview}
+                    style={{
+                        ...ctrlBtn,
+                        width: "100%",
+                        justifyContent: "center",
+                        borderColor: cartSummary.totalEditions > 0 ? "var(--ok)" : "var(--border)",
+                        color: cartSummary.totalEditions > 0 ? "var(--ok)" : "var(--fg-muted)",
+                        fontWeight: 700,
+                        padding: "0.55rem 1rem",
+                        fontSize: "0.78rem",
+                        cursor: cartSummary.totalEditions > 0 ? "pointer" : "not-allowed",
+                    }}
+                >
+                    {cartSummary.totalEditions > 0
+                        ? `Review & Buy · ${mutezToTez(cartSummary.totalMutez.toString())} ꜩ →`
+                        : "Add works to build tx"}
+                </button>
+            </div>
+        </>
     );
 }
 

@@ -32,6 +32,55 @@
     padding: 1.25rem;
 }
 
+/* Two-column Browse + Persistent Bulk Tx Bag workspace */
+.batch-buy-workspace {
+    display: block;
+    margin-top: 1.5rem;
+}
+
+.batch-buy-main {
+    min-width: 0;
+}
+
+.batch-buy-sidebar {
+    display: none;
+}
+
+.batch-buy-mobile-dock {
+    position: sticky;
+    bottom: 0.75rem;
+    margin-top: 1.5rem;
+    z-index: 10;
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+}
+
+@media (min-width: 980px) {
+    .batch-buy-workspace {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) 350px;
+        gap: 1.25rem;
+        align-items: start;
+    }
+
+    .batch-buy-sidebar {
+        display: flex;
+        flex-direction: column;
+        position: sticky;
+        top: 1rem;
+        max-height: calc(100dvh - 2rem);
+        border: 1px solid var(--border-2);
+        background: var(--bg);
+        font-family: var(--font-mono);
+        box-shadow: 0 8px 28px rgba(0, 0, 0, 0.3);
+    }
+
+    .batch-buy-mobile-dock {
+        display: none;
+    }
+}
+
 /* Responsive token table */
 .batch-buy-table-wrap {
     overflow: auto;
