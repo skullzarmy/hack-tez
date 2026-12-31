@@ -10,6 +10,7 @@
  *  - Supported contracts: objkt v1/v4/v6/v6.1/v6.2, teia v1, hen v2.
  */
 import type { DAppClient } from "@tezos-x/octez.connect-sdk";
+import config from "../config/tezos";
 import {
     gatewayUri,
     mutezToTez,
@@ -24,6 +25,7 @@ import { TEIA_CONTRACTS } from "./marketplaces/teia";
 export { gatewayUri, mutezToTez, tezToMutez };
 
 const TZKT = "https://api.tzkt.io";
+const DOMAINS_GRAPHQL = config.domainsGraphql || "https://api.tezos.domains/graphql";
 
 // ---------------------------------------------------------------------------
 // Thresholds & batching constants
@@ -89,20 +91,160 @@ export function supportsMultiEditionBuy(contract: string): boolean {
 // ---------------------------------------------------------------------------
 
 const TEZOS_ADDR_RE = /^(tz[1-4]|KT1)[1-9A-HJ-NP-Za-km-z]{33}$/;
+const IMPLICIT_ADDR_RE = /^tz[1-4][1-9A-HJ-NP-Za-km-z]{33}$/;
 const KT1_RE = /^KT1[1-9A-HJ-NP-Za-km-z]{33}$/;
 const SLUG_RE = /^[a-zA-Z0-9._-]+$/;
+const TEZ_DOMAIN_RE = /^[a-z0-9-]+(\.[a-z0-9-]+)*\.tez$/i;
+const HACK_LABEL_PREFIX_RE = /^[a-z0-9-]+$/i;
 
 export function isValidTezosAddress(addr: string): boolean {
     return TEZOS_ADDR_RE.test(addr.trim());
+}
+
+export function isValidImplicitAddress(addr: string): boolean {
+    return IMPLICIT_ADDR_RE.test(addr.trim());
 }
 
 export function isValidKt1(addr: string): boolean {
     return KT1_RE.test(addr.trim());
 }
 
+export function isTezDomain(input: string): boolean {
+    return TEZ_DOMAIN_RE.test(input.trim());
+}
+
 export type ParsedCollectionInput =
     | { kind: "contract"; contract: string; ref: string | null }
     | { kind: "slug"; slug: string; ref: string | null };
+
+export type ParsedObjktInput =
+    | { kind: "contract"; contract: string; ref: string | null }
+    | { kind: "slug"; slug: string; ref: string | null }
+    | { kind: "token"; contract: string; tokenId: string; ref: string | null }
+    | { kind: "wallet"; address: string; ref: string | null }
+    | { kind: "domain"; domain: string; isHackTez: boolean; ref: string | null }
+    | { kind: "search"; query: string };
+
+const HEN_CONTRACT = "KT1RJ6PbjHpwc3M5rw5s2Nbmefwbuwbdxton";
+
+/** Parse a unified omni-search input: objkt token/collection/profile URL, hacktez URL, KT1, KT1/id, tz address, .tez/.hack.tez domain, or search query. */
+export function parseObjktInput(raw: string): ParsedObjktInput | null {
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+
+    const looksLikeUrl =
+        trimmed.startsWith("http://") ||
+        trimmed.startsWith("https://") ||
+        trimmed.startsWith("objkt.com/") ||
+        trimmed.startsWith("www.objkt.com/") ||
+        trimmed.startsWith("hacktez.com/") ||
+        trimmed.startsWith("www.hacktez.com/");
+
+    if (looksLikeUrl) {
+        const normalized = trimmed.startsWith("http") ? trimmed : `https://${trimmed}`;
+        let url: URL;
+        try {
+            url = new URL(normalized);
+        } catch {
+            return { kind: "search", query: trimmed };
+        }
+        const rawRef = url.searchParams.get("ref")?.trim() ?? "";
+        const ref = isValidTezosAddress(rawRef) ? rawRef : null;
+        const host = url.hostname.toLowerCase();
+
+        // hacktez.com/u/<label> -> <label>.hack.tez
+        if (host.endsWith("hacktez.com")) {
+            const uMatch = url.pathname.match(/^\/u\/([^/?#]+)/i);
+            if (uMatch?.[1]) {
+                let label = uMatch[1];
+                try {
+                    label = decodeURIComponent(label);
+                } catch {
+                    // keep raw
+                }
+                const clean = label.toLowerCase().replace(/\.hack\.tez$/i, "");
+                if (clean && HACK_LABEL_PREFIX_RE.test(clean)) {
+                    return { kind: "domain", domain: `${clean}.hack.tez`, isHackTez: true, ref };
+                }
+            }
+        }
+
+        // objkt.com/tokens/KT1.../123 or objkt.com/asset/KT1.../123
+        const tokMatch = url.pathname.match(/\/(?:tokens?|assets?)\/([^/?#]+)\/([^/?#]+)/i);
+        if (tokMatch?.[1] && tokMatch?.[2]) {
+            let contractSeg = tokMatch[1];
+            let idSeg = tokMatch[2];
+            try {
+                contractSeg = decodeURIComponent(contractSeg);
+                idSeg = decodeURIComponent(idSeg);
+            } catch {
+                // keep raw segments
+            }
+            if (contractSeg.toLowerCase() === "hicetnunc") {
+                return { kind: "token", contract: HEN_CONTRACT, tokenId: idSeg, ref };
+            }
+            if (isValidKt1(contractSeg)) {
+                return { kind: "token", contract: contractSeg, tokenId: idSeg, ref };
+            }
+        }
+
+        // objkt.com/users/<tz|domain> or objkt.com/profile/<tz|domain>
+        const profileMatch = url.pathname.match(/\/(?:users?|profile)\/([^/?#]+)/i);
+        if (profileMatch?.[1]) {
+            let seg = profileMatch[1];
+            try {
+                seg = decodeURIComponent(seg);
+            } catch {
+                // keep raw
+            }
+            if (isValidImplicitAddress(seg)) {
+                return { kind: "wallet", address: seg, ref };
+            }
+            if (isTezDomain(seg)) {
+                const lower = seg.toLowerCase();
+                return { kind: "domain", domain: lower, isHackTez: lower.endsWith(".hack.tez"), ref };
+            }
+        }
+
+        const colMatch = url.pathname.match(/\/collections?\/([^/?#]+)/i);
+        if (colMatch?.[1]) {
+            let segment = colMatch[1];
+            try {
+                segment = decodeURIComponent(segment);
+            } catch {
+                // keep raw segment
+            }
+            if (isValidKt1(segment)) {
+                return { kind: "contract", contract: segment, ref };
+            }
+            if (SLUG_RE.test(segment)) {
+                return { kind: "slug", slug: segment, ref };
+            }
+        }
+        return { kind: "search", query: trimmed };
+    }
+
+    // Bare KT1/tokenId or KT1:tokenId
+    const bareTokMatch = trimmed.match(/^(KT1[1-9A-HJ-NP-Za-km-z]{33})[/:](\d+)$/);
+    if (bareTokMatch?.[1] && bareTokMatch?.[2]) {
+        return { kind: "token", contract: bareTokMatch[1], tokenId: bareTokMatch[2], ref: null };
+    }
+
+    if (isValidKt1(trimmed)) {
+        return { kind: "contract", contract: trimmed, ref: null };
+    }
+
+    if (isValidImplicitAddress(trimmed)) {
+        return { kind: "wallet", address: trimmed, ref: null };
+    }
+
+    if (isTezDomain(trimmed)) {
+        const lower = trimmed.toLowerCase();
+        return { kind: "domain", domain: lower, isHackTez: lower.endsWith(".hack.tez"), ref: null };
+    }
+
+    return { kind: "search", query: trimmed };
+}
 
 export function parseCollectionInput(raw: string): ParsedCollectionInput | null {
     const trimmed = raw.trim();
@@ -155,6 +297,7 @@ export function parseCollectionInput(raw: string): ParsedCollectionInput | null 
 // ---------------------------------------------------------------------------
 
 export type ServerSort = "pk-asc" | "pk-desc" | "price-asc" | "price-desc";
+export type MarketScope = "all" | "primary" | "secondary";
 
 export interface CollectionPreflight {
     contract: string;
@@ -166,6 +309,7 @@ export interface CollectionPreflight {
     floorPriceMutez: string | null;
     logo: string | null;
     path: string | null;
+    creatorAddress: string | null;
 }
 
 export interface ServerQueryOptions {
@@ -179,6 +323,8 @@ export interface ServerQueryOptions {
     nameSearch?: string;
     maxPriceMutez?: string | null;
     sort: ServerSort;
+    collectionName?: string | null;
+    collectionCreator?: string | null;
     signal?: AbortSignal;
 }
 
@@ -192,6 +338,8 @@ export interface BuyableListing {
     startTime: string | null;
     expiry: string | null;
     targetAddress: string | null;
+    /** True when the seller wallet matches the token's artist/creator wallet. */
+    isPrimary: boolean;
 }
 
 export interface CollectionToken {
@@ -209,6 +357,8 @@ export interface CollectionToken {
     floorMutez: string | null;
     hasOwnListingOnly: boolean;
     hasUnsupportedListingOnly: boolean;
+    collectionName: string | null;
+    creators: string[];
 }
 
 export interface AllocationLeg {
@@ -297,6 +447,7 @@ interface RawFaRow {
     floor_price: string | number | null;
     logo: string | null;
     path: string | null;
+    creator_address: string | null;
 }
 
 const PREFLIGHT_BY_CONTRACT_QUERY = /* GraphQL */ `
@@ -311,6 +462,7 @@ const PREFLIGHT_BY_CONTRACT_QUERY = /* GraphQL */ `
       floor_price
       logo
       path
+      creator_address
     }
   }
 `;
@@ -327,6 +479,31 @@ const PREFLIGHT_BY_SLUG_QUERY = /* GraphQL */ `
       floor_price
       logo
       path
+      creator_address
+    }
+  }
+`;
+
+const SEARCH_COLLECTIONS_QUERY = /* GraphQL */ `
+  query SearchCollections($q: String!) {
+    fa(
+      where: {
+        live: { _eq: true }
+        _or: [{ name: { _ilike: $q } }, { path: { _ilike: $q } }]
+      }
+      order_by: [{ volume_total: desc_nulls_last }, { items: desc_nulls_last }]
+      limit: 8
+    ) {
+      contract
+      name
+      description
+      items
+      editions
+      active_listing
+      floor_price
+      logo
+      path
+      creator_address
     }
   }
 `;
@@ -346,7 +523,23 @@ function normalizePreflight(row: RawFaRow): CollectionPreflight {
         floorPriceMutez: floor,
         logo: row.logo ?? null,
         path: row.path ?? null,
+        creatorAddress: row.creator_address ?? null,
     };
+}
+
+/** Search objkt collections by name or slug path. */
+export async function searchCollections(
+    query: string,
+    signal?: AbortSignal,
+): Promise<CollectionPreflight[]> {
+    const trimmed = query.trim();
+    if (!trimmed) return [];
+    const data = await postObjktGraphql<{ fa: RawFaRow[] }>(
+        SEARCH_COLLECTIONS_QUERY,
+        { q: `%${trimmed}%` },
+        signal,
+    );
+    return (data.fa ?? []).map(normalizePreflight);
 }
 
 /** Fast metadata-only preflight — never fetches tokens. */
@@ -398,11 +591,14 @@ interface RawTokenListing {
 interface RawCollectionToken {
     pk: number;
     token_id: string;
+    fa_contract?: string;
     name: string | null;
     display_uri: string | null;
     thumbnail_uri: string | null;
     mime: string | null;
     supply: number | null;
+    fa?: { name: string | null; creator_address: string | null } | null;
+    creators?: Array<{ creator_address: string | null }>;
     holders?: Array<{ quantity: number }>;
     listings_active: RawTokenListing[];
 }
@@ -423,6 +619,9 @@ const TOKEN_PAGE_WITH_BUYER_QUERY = /* GraphQL */ `
       thumbnail_uri
       mime
       supply
+      creators {
+        creator_address
+      }
       holders(where: { holder_address: { _eq: $buyer }, quantity: { _gt: 0 } }) {
         quantity
       }
@@ -460,6 +659,86 @@ const TOKEN_PAGE_NO_BUYER_QUERY = /* GraphQL */ `
       thumbnail_uri
       mime
       supply
+      creators {
+        creator_address
+      }
+      listings_active(
+        where: { currency_id: { _eq: 1 }, amount_left: { _gt: 0 } }
+        order_by: { price: asc }
+      ) {
+        id
+        bigmap_key
+        price
+        amount_left
+        seller_address
+        marketplace_contract
+        currency_id
+        start_time
+        expiry
+        target_address
+      }
+    }
+  }
+`;
+
+const SINGLE_TOKEN_WITH_BUYER_QUERY = /* GraphQL */ `
+  query SingleTokenWithBuyer($fa: String!, $tid: String!, $buyer: String!) {
+    token(where: { fa_contract: { _eq: $fa }, token_id: { _eq: $tid } }, limit: 1) {
+      pk
+      token_id
+      fa_contract
+      name
+      display_uri
+      thumbnail_uri
+      mime
+      supply
+      fa {
+        name
+        creator_address
+      }
+      creators {
+        creator_address
+      }
+      holders(where: { holder_address: { _eq: $buyer }, quantity: { _gt: 0 } }) {
+        quantity
+      }
+      listings_active(
+        where: { currency_id: { _eq: 1 }, amount_left: { _gt: 0 } }
+        order_by: { price: asc }
+      ) {
+        id
+        bigmap_key
+        price
+        amount_left
+        seller_address
+        marketplace_contract
+        currency_id
+        start_time
+        expiry
+        target_address
+      }
+    }
+  }
+`;
+
+const SINGLE_TOKEN_NO_BUYER_QUERY = /* GraphQL */ `
+  query SingleTokenNoBuyer($fa: String!, $tid: String!) {
+    token(where: { fa_contract: { _eq: $fa }, token_id: { _eq: $tid } }, limit: 1) {
+      pk
+      token_id
+      fa_contract
+      name
+      display_uri
+      thumbnail_uri
+      mime
+      supply
+      fa {
+        name
+        creator_address
+      }
+      creators {
+        creator_address
+      }
       listings_active(
         where: { currency_id: { _eq: 1 }, amount_left: { _gt: 0 } }
         order_by: { price: asc }
@@ -497,9 +776,18 @@ function normalizeToken(
     fa2: string,
     buyerAddress: string | null,
     nowMs: number,
+    collectionName?: string | null,
+    collectionCreator?: string | null,
 ): CollectionToken {
     const ownedQty = row.holders?.[0]?.quantity ?? 0;
     const rawListings = row.listings_active ?? [];
+    const creators = (row.creators ?? [])
+        .map((c) => c.creator_address)
+        .filter((a): a is string => !!a);
+    const creatorSet = new Set(creators);
+    if (creatorSet.size === 0 && collectionCreator) {
+        creatorSet.add(collectionCreator);
+    }
 
     const buyable: BuyableListing[] = [];
     let sawOwnListing = false;
@@ -539,6 +827,7 @@ function normalizeToken(
             startTime: l.start_time ?? null,
             expiry: l.expiry ?? null,
             targetAddress: l.target_address ?? null,
+            isPrimary: creatorSet.has(l.seller_address),
         });
     }
 
@@ -566,7 +855,744 @@ function normalizeToken(
         floorMutez,
         hasOwnListingOnly: buyable.length === 0 && sawOwnListing && !sawUnsupported,
         hasUnsupportedListingOnly: buyable.length === 0 && sawUnsupported,
+        collectionName: collectionName ?? row.fa?.name?.trim() ?? null,
+        creators,
     };
+}
+
+/** Filter a token's buyable listings by primary (seller == artist) or secondary (seller != artist). */
+export function filterTokenListingsByMarket(
+    token: CollectionToken,
+    scope: MarketScope,
+): {
+    listings: BuyableListing[];
+    maxBuyable: number;
+    floorMutez: string | null;
+    floorIsPrimary: boolean | null;
+} {
+    const listings =
+        scope === "primary"
+            ? token.listings.filter((l) => l.isPrimary)
+            : scope === "secondary"
+              ? token.listings.filter((l) => !l.isPrimary)
+              : token.listings;
+    const maxBuyable = listings.reduce((sum, l) => sum + l.amountLeft, 0);
+    const floorMutez = listings.length > 0 ? listings[0].priceMutez : null;
+    const floorIsPrimary = listings.length > 0 ? listings[0].isPrimary : null;
+    return { listings, maxBuyable, floorMutez, floorIsPrimary };
+}
+
+/** Fetch a single token by contract + token_id for quick cross-collection adding. */
+export async function fetchSingleToken(
+    contract: string,
+    tokenId: string,
+    buyerAddress: string | null,
+    signal?: AbortSignal,
+): Promise<CollectionToken | null> {
+    const rows = buyerAddress
+        ? (
+              await postObjktGraphql<{ token: RawCollectionToken[] }>(
+                  SINGLE_TOKEN_WITH_BUYER_QUERY,
+                  { fa: contract, tid: tokenId, buyer: buyerAddress },
+                  signal,
+              )
+          ).token
+        : (
+              await postObjktGraphql<{ token: RawCollectionToken[] }>(
+                  SINGLE_TOKEN_NO_BUYER_QUERY,
+                  { fa: contract, tid: tokenId },
+                  signal,
+              )
+          ).token;
+    const row = rows?.[0];
+    if (!row) return null;
+    return normalizeToken(
+        row,
+        row.fa_contract ?? contract,
+        buyerAddress,
+        Date.now(),
+        row.fa?.name?.trim() ?? null,
+        row.fa?.creator_address ?? null,
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Tezos Domains (.tez / .hack.tez) resolution & search
+// ---------------------------------------------------------------------------
+
+export interface ResolvedDomain {
+    name: string;
+    address: string;
+    isHackTez: boolean;
+}
+
+async function postDomainsGraphql<T>(
+    query: string,
+    variables: Record<string, unknown>,
+    signal?: AbortSignal,
+): Promise<T> {
+    const res = await fetch(DOMAINS_GRAPHQL, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ query, variables }),
+        signal,
+    });
+    if (!res.ok) {
+        throw new Error(`Tezos Domains API returned ${res.status}`);
+    }
+    const json = (await res.json()) as {
+        data?: T;
+        errors?: Array<{ message: string }>;
+    };
+    if (json.errors?.length) {
+        throw new Error(json.errors[0].message);
+    }
+    if (!json.data) {
+        throw new Error("Tezos Domains API returned empty data");
+    }
+    return json.data;
+}
+
+const RESOLVE_DOMAIN_QUERY = /* GraphQL */ `
+  query ResolveDomain($name: String!) {
+    domain(name: $name) {
+      name
+      address
+      owner
+    }
+  }
+`;
+
+const SEARCH_HACK_DOMAINS_QUERY = /* GraphQL */ `
+  query SearchHackDomains($prefix: String!) {
+    domains(
+      where: { name: { startsWith: $prefix, endsWith: ".hack.tez" } }
+      first: 6
+      order: { field: NAME, direction: ASC }
+    ) {
+      items {
+        name
+        address
+        owner
+      }
+    }
+  }
+`;
+
+export async function resolveTezosDomain(
+    domainName: string,
+    signal?: AbortSignal,
+): Promise<ResolvedDomain | null> {
+    const name = domainName.trim().toLowerCase();
+    if (!name) return null;
+    const data = await postDomainsGraphql<{
+        domain: { name: string; address: string | null; owner: string } | null;
+    }>(RESOLVE_DOMAIN_QUERY, { name }, signal);
+    const d = data.domain;
+    if (!d) return null;
+    const resolved = d.address ?? d.owner;
+    if (!resolved) return null;
+    return {
+        name: d.name,
+        address: resolved,
+        isHackTez: d.name.toLowerCase().endsWith(".hack.tez"),
+    };
+}
+
+export async function searchHackTezDomains(
+    prefix: string,
+    signal?: AbortSignal,
+): Promise<ResolvedDomain[]> {
+    const clean = prefix.trim().toLowerCase();
+    if (!clean || !HACK_LABEL_PREFIX_RE.test(clean)) return [];
+    const data = await postDomainsGraphql<{
+        domains: {
+            items: Array<{ name: string; address: string | null; owner: string }>;
+        };
+    }>(SEARCH_HACK_DOMAINS_QUERY, { prefix: clean }, signal);
+    const out: ResolvedDomain[] = [];
+    for (const d of data.domains?.items ?? []) {
+        const resolved = d.address ?? d.owner;
+        if (!resolved) continue;
+        out.push({
+            name: d.name,
+            address: resolved,
+            isHackTez: true,
+        });
+    }
+    return out;
+}
+
+// ---------------------------------------------------------------------------
+// Artist search, workspace profile & paginated token feed
+// ---------------------------------------------------------------------------
+
+export interface ArtistSearchHit {
+    address: string;
+    alias: string | null;
+    tzdomain: string | null;
+    hackTezDomain: string | null;
+    logo: string | null;
+    description: string | null;
+}
+
+export interface ArtistWorkspaceInfo extends ArtistSearchHit {
+    collections: CollectionPreflight[];
+}
+
+export type ArtistFeedMode = "created" | "selling";
+
+export interface ArtistTokenQueryOptions {
+    artistAddress: string;
+    mode: ArtistFeedMode;
+    buyerAddress: string | null;
+    limit: number;
+    offset: number;
+    listedOnly: boolean;
+    sort: ServerSort;
+    signal?: AbortSignal;
+}
+
+interface RawHolderRow {
+    address: string;
+    alias: string | null;
+    tzdomain: string | null;
+    logo: string | null;
+    description: string | null;
+}
+
+const SEARCH_ARTISTS_QUERY = /* GraphQL */ `
+  query SearchArtists($q: String!) {
+    holder(
+      where: { _or: [{ alias: { _ilike: $q } }, { tzdomain: { _ilike: $q } }] }
+      limit: 10
+    ) {
+      address
+      alias
+      tzdomain
+      logo
+      description
+    }
+  }
+`;
+
+const ARTIST_WORKSPACE_QUERY = /* GraphQL */ `
+  query ArtistWorkspace($addr: String!) {
+    holder_by_pk(address: $addr) {
+      address
+      alias
+      tzdomain
+      logo
+      description
+    }
+    fa(
+      where: { creator_address: { _eq: $addr }, live: { _eq: true } }
+      order_by: [{ items: desc_nulls_last }]
+      limit: 24
+    ) {
+      contract
+      name
+      description
+      items
+      editions
+      active_listing
+      floor_price
+      logo
+      path
+      creator_address
+    }
+  }
+`;
+
+const ARTIST_TOKENS_WITH_BUYER_QUERY = /* GraphQL */ `
+  query ArtistTokensWithBuyer(
+    $where: token_bool_exp!
+    $orderBy: [token_order_by!]
+    $limit: Int!
+    $offset: Int!
+    $buyer: String!
+  ) {
+    token(where: $where, order_by: $orderBy, limit: $limit, offset: $offset) {
+      pk
+      token_id
+      fa_contract
+      name
+      display_uri
+      thumbnail_uri
+      mime
+      supply
+      fa {
+        name
+        creator_address
+      }
+      creators {
+        creator_address
+      }
+      holders(where: { holder_address: { _eq: $buyer }, quantity: { _gt: 0 } }) {
+        quantity
+      }
+      listings_active(
+        where: { currency_id: { _eq: 1 }, amount_left: { _gt: 0 } }
+        order_by: { price: asc }
+      ) {
+        id
+        bigmap_key
+        price
+        amount_left
+        seller_address
+        marketplace_contract
+        currency_id
+        start_time
+        expiry
+        target_address
+      }
+    }
+  }
+`;
+
+const ARTIST_TOKENS_NO_BUYER_QUERY = /* GraphQL */ `
+  query ArtistTokensNoBuyer(
+    $where: token_bool_exp!
+    $orderBy: [token_order_by!]
+    $limit: Int!
+    $offset: Int!
+  ) {
+    token(where: $where, order_by: $orderBy, limit: $limit, offset: $offset) {
+      pk
+      token_id
+      fa_contract
+      name
+      display_uri
+      thumbnail_uri
+      mime
+      supply
+      fa {
+        name
+        creator_address
+      }
+      creators {
+        creator_address
+      }
+      listings_active(
+        where: { currency_id: { _eq: 1 }, amount_left: { _gt: 0 } }
+        order_by: { price: asc }
+      ) {
+        id
+        bigmap_key
+        price
+        amount_left
+        seller_address
+        marketplace_contract
+        currency_id
+        start_time
+        expiry
+        target_address
+      }
+    }
+  }
+`;
+
+function scoreArtistHit(qLower: string, hit: ArtistSearchHit): number {
+    const alias = (hit.alias ?? "").toLowerCase();
+    const tz = (hit.tzdomain ?? "").toLowerCase();
+    const hack = (hit.hackTezDomain ?? "").toLowerCase();
+    if (alias === qLower || tz === qLower || hack === qLower || hack === `${qLower}.hack.tez`) return 100;
+    if (alias.startsWith(qLower) || tz.startsWith(qLower) || hack.startsWith(qLower)) return 80;
+    if (alias.includes(qLower) || tz.includes(qLower) || hack.includes(qLower)) return 60;
+    return 40;
+}
+
+export async function searchArtists(
+    query: string,
+    signal?: AbortSignal,
+): Promise<ArtistSearchHit[]> {
+    const trimmed = query.trim();
+    if (!trimmed) return [];
+    const qLower = trimmed.toLowerCase();
+
+    const [holdersRes, hackRes] = await Promise.all([
+        postObjktGraphql<{ holder: RawHolderRow[] }>(
+            SEARCH_ARTISTS_QUERY,
+            { q: `%${trimmed}%` },
+            signal,
+        ),
+        HACK_LABEL_PREFIX_RE.test(qLower)
+            ? searchHackTezDomains(qLower, signal).catch(() => [] as ResolvedDomain[])
+            : Promise.resolve([] as ResolvedDomain[]),
+    ]);
+
+    const byAddr = new Map<string, ArtistSearchHit>();
+    for (const h of holdersRes.holder ?? []) {
+        byAddr.set(h.address, {
+            address: h.address,
+            alias: h.alias ?? null,
+            tzdomain: h.tzdomain ?? null,
+            hackTezDomain: null,
+            logo: h.logo ?? null,
+            description: h.description ?? null,
+        });
+    }
+    for (const d of hackRes) {
+        const existing = byAddr.get(d.address);
+        if (existing) {
+            if (!existing.hackTezDomain) existing.hackTezDomain = d.name;
+        } else {
+            byAddr.set(d.address, {
+                address: d.address,
+                alias: null,
+                tzdomain: null,
+                hackTezDomain: d.name,
+                logo: null,
+                description: null,
+            });
+        }
+    }
+
+    return Array.from(byAddr.values()).sort((a, b) => scoreArtistHit(qLower, b) - scoreArtistHit(qLower, a));
+}
+
+export async function fetchArtistWorkspace(
+    address: string,
+    hackTezDomainHint?: string | null,
+    signal?: AbortSignal,
+): Promise<ArtistWorkspaceInfo> {
+    const data = await postObjktGraphql<{
+        holder_by_pk: RawHolderRow | null;
+        fa: RawFaRow[];
+    }>(ARTIST_WORKSPACE_QUERY, { addr: address }, signal);
+    const h = data.holder_by_pk;
+    return {
+        address,
+        alias: h?.alias ?? null,
+        tzdomain: h?.tzdomain ?? null,
+        hackTezDomain: hackTezDomainHint ?? null,
+        logo: h?.logo ?? null,
+        description: h?.description ?? null,
+        collections: (data.fa ?? []).map(normalizePreflight),
+    };
+}
+
+export async function fetchArtistTokensPage(
+    opts: ArtistTokenQueryOptions,
+): Promise<{ tokens: CollectionToken[]; hasMore: boolean; nextOffset: number }> {
+    const where: Record<string, unknown> =
+        opts.mode === "selling"
+            ? {
+                  listings: {
+                      status: { _eq: "active" },
+                      currency_id: { _eq: 1 },
+                      amount_left: { _gt: 0 },
+                      seller_address: { _eq: opts.artistAddress },
+                  },
+              }
+            : {
+                  creators: { creator_address: { _eq: opts.artistAddress } },
+                  ...(opts.listedOnly ? { lowest_ask: { _is_null: false } } : {}),
+              };
+
+    const orderBy: Array<Record<string, string>> =
+        opts.sort === "pk-asc"
+            ? [{ pk: "asc" }]
+            : opts.sort === "price-asc"
+              ? [{ lowest_ask: "asc_nulls_last" }, { pk: "desc" }]
+              : opts.sort === "price-desc"
+                ? [{ lowest_ask: "desc_nulls_last" }, { pk: "desc" }]
+                : [{ pk: "desc" }];
+
+    const limitPlusOne = opts.limit + 1;
+    const rawRows = opts.buyerAddress
+        ? (
+              await postObjktGraphql<{ token: RawCollectionToken[] }>(
+                  ARTIST_TOKENS_WITH_BUYER_QUERY,
+                  {
+                      where,
+                      orderBy,
+                      limit: limitPlusOne,
+                      offset: opts.offset,
+                      buyer: opts.buyerAddress,
+                  },
+                  opts.signal,
+              )
+          ).token
+        : (
+              await postObjktGraphql<{ token: RawCollectionToken[] }>(
+                  ARTIST_TOKENS_NO_BUYER_QUERY,
+                  {
+                      where,
+                      orderBy,
+                      limit: limitPlusOne,
+                      offset: opts.offset,
+                  },
+                  opts.signal,
+              )
+          ).token;
+
+    const hasMore = rawRows.length > opts.limit;
+    const slice = hasMore ? rawRows.slice(0, opts.limit) : rawRows;
+    const nowMs = Date.now();
+    const tokens = slice.map((r) =>
+        normalizeToken(
+            r,
+            r.fa_contract ?? "",
+            opts.buyerAddress,
+            nowMs,
+            r.fa?.name?.trim() ?? null,
+            r.fa?.creator_address ?? null,
+        ),
+    );
+    return {
+        tokens,
+        hasMore,
+        nextOffset: opts.offset + tokens.length,
+    };
+}
+
+// ---------------------------------------------------------------------------
+// Piece search & progressive omni-search orchestrator (inspired by rejkt.xyz)
+// ---------------------------------------------------------------------------
+
+const SEARCH_PIECES_BY_NAME_QUERY = /* GraphQL */ `
+  query SearchPiecesByName($q: String!) {
+    token(
+      where: { name: { _ilike: $q }, lowest_ask: { _is_null: false } }
+      limit: 12
+    ) {
+      pk
+      token_id
+      fa_contract
+      name
+      display_uri
+      thumbnail_uri
+      mime
+      supply
+      fa {
+        name
+        creator_address
+      }
+      creators {
+        creator_address
+      }
+      listings_active(
+        where: { currency_id: { _eq: 1 }, amount_left: { _gt: 0 } }
+        order_by: { price: asc }
+      ) {
+        id
+        bigmap_key
+        price
+        amount_left
+        seller_address
+        marketplace_contract
+        currency_id
+        start_time
+        expiry
+        target_address
+      }
+    }
+  }
+`;
+
+const SEARCH_PIECES_BY_TAG_QUERY = /* GraphQL */ `
+  query SearchPiecesByTag($tag: String!) {
+    token_tag(
+      where: {
+        tag: { name: { _eq: $tag } }
+        token: { lowest_ask: { _is_null: false } }
+      }
+      limit: 10
+    ) {
+      token {
+        pk
+        token_id
+        fa_contract
+        name
+        display_uri
+        thumbnail_uri
+        mime
+        supply
+        fa {
+          name
+          creator_address
+        }
+        creators {
+          creator_address
+        }
+        listings_active(
+          where: { currency_id: { _eq: 1 }, amount_left: { _gt: 0 } }
+          order_by: { price: asc }
+        ) {
+          id
+          bigmap_key
+          price
+          amount_left
+          seller_address
+          marketplace_contract
+          currency_id
+          start_time
+          expiry
+          target_address
+        }
+      }
+    }
+  }
+`;
+
+const SINGLE_TAG_RE = /^[a-z0-9_-]{2,32}$/i;
+
+export async function searchPieces(
+    query: string,
+    buyerAddress: string | null,
+    signal?: AbortSignal,
+): Promise<{ tokens: CollectionToken[]; timedOut: boolean }> {
+    const trimmed = query.trim();
+    if (!trimmed) return { tokens: [], timedOut: false };
+
+    const timeoutCtrl = new AbortController();
+    let timedOut = false;
+    const onParentAbort = () => timeoutCtrl.abort();
+    signal?.addEventListener("abort", onParentAbort);
+    const timer = setTimeout(() => {
+        timedOut = true;
+        timeoutCtrl.abort();
+    }, 6000);
+
+    try {
+        const namePromise = postObjktGraphql<{ token: RawCollectionToken[] }>(
+            SEARCH_PIECES_BY_NAME_QUERY,
+            { q: `%${trimmed}%` },
+            timeoutCtrl.signal,
+        ).then((d) => d.token ?? []);
+
+        const tagPromise = SINGLE_TAG_RE.test(trimmed)
+            ? postObjktGraphql<{ token_tag: Array<{ token: RawCollectionToken | null }> }>(
+                  SEARCH_PIECES_BY_TAG_QUERY,
+                  { tag: trimmed.toLowerCase() },
+                  timeoutCtrl.signal,
+              ).then((d) => (d.token_tag ?? []).map((x) => x.token).filter((x): x is RawCollectionToken => !!x))
+            : Promise.resolve([] as RawCollectionToken[]);
+
+        const [nameSettled, tagSettled] = await Promise.allSettled([namePromise, tagPromise]);
+        const rawList: RawCollectionToken[] = [];
+        if (nameSettled.status === "fulfilled") rawList.push(...nameSettled.value);
+        if (tagSettled.status === "fulfilled") rawList.push(...tagSettled.value);
+
+        const nowMs = Date.now();
+        const qLower = trimmed.toLowerCase();
+        const seen = new Set<string>();
+        const out: CollectionToken[] = [];
+
+        for (const r of rawList) {
+            const fa2 = r.fa_contract ?? "";
+            if (!fa2) continue;
+            const key = `${fa2}:${r.token_id}`;
+            if (seen.has(key)) continue;
+            seen.add(key);
+            const tok = normalizeToken(
+                r,
+                fa2,
+                buyerAddress,
+                nowMs,
+                r.fa?.name?.trim() ?? null,
+                r.fa?.creator_address ?? null,
+            );
+            if (tok.maxBuyable > 0) out.push(tok);
+        }
+
+        out.sort((a, b) => {
+            const an = a.name.toLowerCase();
+            const bn = b.name.toLowerCase();
+            const score = (n: string) =>
+                n === qLower ? 3 : n.startsWith(qLower) ? 2 : n.includes(qLower) ? 1 : 0;
+            return score(bn) - score(an);
+        });
+
+        const nameTimedOut = nameSettled.status === "rejected" && timedOut;
+        return { tokens: out, timedOut: nameTimedOut };
+    } finally {
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", onParentAbort);
+    }
+}
+
+export interface OmniSearchProgress {
+    collections?: CollectionPreflight[];
+    artists?: ArtistSearchHit[];
+    pieces?: CollectionToken[];
+    loading: { collections: boolean; artists: boolean; pieces: boolean };
+    errors: { collections: string | null; artists: string | null; pieces: string | null };
+    piecesTimedOut?: boolean;
+}
+
+/** Progressive omni-search streaming collections, artists (+ .hack.tez), and pieces independently. */
+export async function runOmniSearch(
+    query: string,
+    buyerAddress: string | null,
+    onProgress: (patch: Partial<OmniSearchProgress>) => void,
+    signal?: AbortSignal,
+): Promise<void> {
+    const trimmed = query.trim();
+    if (!trimmed) return;
+
+    const loading = { collections: true, artists: true, pieces: true };
+    const errors: { collections: string | null; artists: string | null; pieces: string | null } = {
+        collections: null,
+        artists: null,
+        pieces: null,
+    };
+
+    onProgress({
+        collections: [],
+        artists: [],
+        pieces: [],
+        loading: { ...loading },
+        errors: { ...errors },
+        piecesTimedOut: false,
+    });
+
+    const colP = searchCollections(trimmed, signal)
+        .then((collections) => {
+            if (signal?.aborted) return;
+            loading.collections = false;
+            onProgress({ collections, loading: { ...loading }, errors: { ...errors } });
+        })
+        .catch((err) => {
+            if (signal?.aborted) return;
+            loading.collections = false;
+            errors.collections = err instanceof Error ? err.message : "Collection search failed";
+            onProgress({ collections: [], loading: { ...loading }, errors: { ...errors } });
+        });
+
+    const artP = searchArtists(trimmed, signal)
+        .then((artists) => {
+            if (signal?.aborted) return;
+            loading.artists = false;
+            onProgress({ artists, loading: { ...loading }, errors: { ...errors } });
+        })
+        .catch((err) => {
+            if (signal?.aborted) return;
+            loading.artists = false;
+            errors.artists = err instanceof Error ? err.message : "Artist search failed";
+            onProgress({ artists: [], loading: { ...loading }, errors: { ...errors } });
+        });
+
+    const pcsP = searchPieces(trimmed, buyerAddress, signal)
+        .then(({ tokens, timedOut }) => {
+            if (signal?.aborted) return;
+            loading.pieces = false;
+            onProgress({
+                pieces: tokens,
+                piecesTimedOut: timedOut,
+                loading: { ...loading },
+                errors: { ...errors },
+            });
+        })
+        .catch((err) => {
+            if (signal?.aborted) return;
+            loading.pieces = false;
+            errors.pieces = err instanceof Error ? err.message : "Piece search failed";
+            onProgress({ pieces: [], loading: { ...loading }, errors: { ...errors } });
+        });
+
+    await Promise.allSettled([colP, artP, pcsP]);
 }
 
 export async function fetchCollectionTokensPage(
@@ -645,7 +1671,16 @@ export async function fetchCollectionTokensPage(
     const hasMore = rawRows.length > opts.limit;
     const slice = hasMore ? rawRows.slice(0, opts.limit) : rawRows;
     const nowMs = Date.now();
-    const tokens = slice.map((r) => normalizeToken(r, opts.contract, opts.buyerAddress, nowMs));
+    const tokens = slice.map((r) =>
+        normalizeToken(
+            r,
+            opts.contract,
+            opts.buyerAddress,
+            nowMs,
+            opts.collectionName ?? null,
+            opts.collectionCreator ?? null,
+        ),
+    );
 
     return {
         tokens,
@@ -658,17 +1693,19 @@ export async function fetchCollectionTokensPage(
 // Allocation & wallet balance
 // ---------------------------------------------------------------------------
 
-/** Walk a token's listings cheapest-first to fill `requestedQty` editions. */
+/** Walk a token's listings cheapest-first (scoped to primary/secondary/all) to fill `requestedQty` editions. */
 export function allocateTokenPurchase(
     token: CollectionToken,
     requestedQty: number,
+    scope: MarketScope = "all",
 ): TokenAllocation {
     const req = Math.max(0, Math.floor(requestedQty));
     let remaining = req;
     let totalMutez = 0n;
     const legs: AllocationLeg[] = [];
+    const { listings } = filterTokenListingsByMarket(token, scope);
 
-    for (const listing of token.listings) {
+    for (const listing of listings) {
         if (remaining <= 0) break;
         const take = Math.min(remaining, listing.amountLeft);
         if (take <= 0) continue;
